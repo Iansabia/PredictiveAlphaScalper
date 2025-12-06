@@ -19,7 +19,7 @@ stochastic:
 
 # Strategy Settings
 strategy:
-  proximity_threshold: 0.0005   # 0.05% to crossover
+  proximity_threshold: 0.01   # 1% to crossover
   stoch_oversold: 20
   stoch_overbought: 80
 
