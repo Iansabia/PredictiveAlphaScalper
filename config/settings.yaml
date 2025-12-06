@@ -1,0 +1,38 @@
+# Indicator Settings
+kalman:
+  R: 1.0          # Measurement noise (high = trust data less)
+  Q: 0.001        # Process noise (low = trend persists)
+
+zlmacd:
+  fast: 12
+  slow: 26
+  signal: 9
+
+bollinger:
+  length: 20
+  std: 2.0
+
+stochastic:
+  k: 14
+  d: 3
+  smooth: 3
+
+# Strategy Settings
+strategy:
+  proximity_threshold: 0.0005   # 0.05% to crossover
+  stoch_oversold: 20
+  stoch_overbought: 80
+
+# Risk Settings
+risk:
+  atr_period: 14
+  atr_multiplier: 1.5           # Stop loss = 1.5 * ATR
+  max_candles_open: 3           # Time stop
+  risk_per_trade: 0.01          # 1% risk per trade
+  max_daily_loss: 0.03          # 3% daily max loss
+
+# Trading Settings
+trading:
+  symbol: "SPY"
+  timeframe: "1Min"
+  warmup_bars: 100
