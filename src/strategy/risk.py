@@ -16,7 +16,8 @@ class RiskManager:
         equity: float,
         entry_price: float,
         stop_loss: float,
-        max_order_value: float = None  # Auto-cap based on equity
+        max_order_value: float = None,  # Auto-cap based on equity
+        min_order_value: float = 10.0    # Minimum $10 for crypto
     ) -> float:
         """Size position so stop loss = risk_per_trade * equity."""
         risk_amount = equity * self.risk_per_trade
@@ -25,26 +26,30 @@ class RiskManager:
         if price_risk == 0:
             return 0
 
-        # Shares (round down)
-        shares = int(risk_amount / price_risk)
+        # Calculate shares based on risk
+        shares = risk_amount / price_risk
 
         # Don't let order size exceed available equity
         # Use 95% of equity max to leave buffer for fees
         if max_order_value is None:
             max_order_value = equity * 0.95
 
-        # Cap order value
+        # Cap order value to max
         order_value = shares * entry_price
         if order_value > max_order_value:
-            shares = int(max_order_value / entry_price)
+            shares = max_order_value / entry_price
 
-        # For crypto, use fractional shares if needed
-        if shares < 1:
-            # Calculate fractional shares (minimum $10 order)
-            min_order = 10
-            shares = max(min_order / entry_price, 0.0001)
+        # Ensure minimum order value (Alpaca crypto requirement)
+        order_value = shares * entry_price
+        if order_value < min_order_value:
+            shares = min_order_value / entry_price
 
-        return max(shares, 0.0001)  # Ensure some position
+        # Final check: ensure we can afford it
+        final_order_value = shares * entry_price
+        if final_order_value > equity * 0.95:
+            return 0  # Can't afford even minimum order
+
+        return shares  # Return fractional shares for crypto
     
     def update_daily_pnl(self, pnl: float):
         """Track daily P&L."""

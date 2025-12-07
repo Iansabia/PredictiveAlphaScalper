@@ -64,7 +64,7 @@ class VFXTradingLoop:
             try:
                 self._tick()
                 print_waiting()
-                time.sleep(60)  # Wait for next candle
+                time.sleep(15)  # Check every 15 seconds for faster response
             except KeyboardInterrupt:
                 print(f"\n\n{Colors.BRIGHT_YELLOW}🛑 Shutting down gracefully...{Colors.RESET}")
                 self.running = False

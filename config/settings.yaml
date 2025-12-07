@@ -4,35 +4,35 @@ kalman:
   Q: 0.001        # Process noise (low = trend persists)
 
 zlmacd:
-  fast: 12
-  slow: 26
-  signal: 9
+  fast: 5         # ULTRA FAST - was 12 (catches tiny moves)
+  slow: 13        # ULTRA FAST - was 26 (very responsive)
+  signal: 3       # ULTRA FAST - was 9 (quick signals)
 
 bollinger:
-  length: 20
+  length: 10      # Faster - was 20
   std: 2.0
 
 stochastic:
-  k: 14
+  k: 7            # Faster - was 14
   d: 3
-  smooth: 3
+  smooth: 1       # Faster - was 3
 
 # Strategy Settings
 strategy:
-  proximity_threshold: 0.01   # 1% to crossover
-  stoch_oversold: 20
-  stoch_overbought: 80
+  proximity_threshold: 0.05   # 5% - MUCH more lenient (was 1%)
+  stoch_oversold: 30          # Easier to trigger - was 20
+  stoch_overbought: 70        # Easier to trigger - was 80
 
 # Risk Settings
 risk:
-  atr_period: 14
-  atr_multiplier: 1.5           # Stop loss = 1.5 * ATR
-  max_candles_open: 3           # Time stop
-  risk_per_trade: 0.01          # 1% risk per trade
-  max_daily_loss: 0.03          # 3% daily max loss
+  atr_period: 7               # Faster ATR - was 14
+  atr_multiplier: 1.0         # Tighter stops for scalping - was 1.5
+  max_candles_open: 1         # VERY fast exit - was 3
+  risk_per_trade: 0.01        # 1% risk per trade
+  max_daily_loss: 0.10        # 10% daily max loss - was 3%
 
 # Trading Settings
 trading:
   symbol: "SPY"
   timeframe: "1Min"
-  warmup_bars: 100
+  warmup_bars: 30             # Start trading faster - was 100
