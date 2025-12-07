@@ -3,6 +3,7 @@ import yaml
 from dotenv import load_dotenv
 from src.trading.alpaca_client import AlpacaClient
 from src.backtest import Backtester
+from src.trading.loop import TradingLoop
 from src.utils.logger import setup_logger
 
 def run_backtest(config: dict, symbol: str):
@@ -35,10 +36,27 @@ def run_backtest(config: dict, symbol: str):
     
     return result
 
+def run_live(config: dict, symbol: str, paper: bool = True):
+    """Run live/paper trading."""
+    logger = setup_logger()
+    
+    if not paper:
+        confirm = input("⚠️  LIVE TRADING MODE - Type 'YES' to confirm: ")
+        if confirm != 'YES':
+            print("Aborted.")
+            return
+    
+    loop = TradingLoop(config, symbol)
+    
+    try:
+        loop.start()
+    finally:
+        loop.stop()
+
 if __name__ == "__main__":
     load_dotenv()
     
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Alpha Scalper Trading Bot")
     parser.add_argument('--mode', choices=['backtest', 'paper', 'live'], default='backtest')
     parser.add_argument('--config', default='config/settings.yaml')
     parser.add_argument('--symbol', default='SPY')
@@ -49,3 +67,7 @@ if __name__ == "__main__":
     
     if args.mode == 'backtest':
         run_backtest(config, args.symbol)
+    elif args.mode == 'paper':
+        run_live(config, args.symbol, paper=True)
+    elif args.mode == 'live':
+        run_live(config, args.symbol, paper=False)
