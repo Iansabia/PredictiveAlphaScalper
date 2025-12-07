@@ -46,28 +46,35 @@ cp .env.example .env
 ```
 
 ## 🚀 Quick Start
-
-### Paper Trading with VFX (Recommended)
+### Live / Paper Trading (Recommended)
+The primary interface is the live dashboard.
 ```bash
-# BTC/USD (24/7 crypto trading)
-python main_vfx.py --mode paper --symbol BTC/USD
+# Cryptocurrency (24/7)
+./venv/bin/python dashboard_trader.py --symbols BCH/USD UNI/USD DOGE/USD XRP/USD BTC/USD
 
-# ETH/USD (best backtest performance)
-python main_vfx.py --mode paper --symbol ETH/USD
-
-# SPY (stocks, market hours only)
-python main_vfx.py --mode paper --symbol SPY
+# Stocks (Market Hours)
+./venv/bin/python dashboard_trader.py --symbols SPY TSLA NVDA
 ```
 
-### Backtest
+### Advanced Tools (`scripts/`)
+We have moved optimization and backtesting tools to the `scripts/` directory.
+To run them, use `python scripts/<script_name>.py` (ensure you are in the project root).
+**Note:** You may need to set `PYTHONPATH=.` if running from root.
 ```bash
-python main.py --mode backtest --symbol BTC/USD
+# 1. Bear Market Stress Test
+export PYTHONPATH=.
+python scripts/stress_test_bear.py
+
+# 2. Bull Market Stress Test
+python scripts/stress_test_bull.py
+
+# 3. Monte Carlo Simulation
+python scripts/monte_carlo_sim.py --symbol BTC/USD
 ```
 
-### Live Trading (Real Money)
-```bash
-python main_vfx.py --mode live --symbol BTC/USD
-```
+### Legacy Runners
+- `scripts/simple_runner.py`: Old CLI entry point.
+- `scripts/main_vfx.py`: Old VFX runner.
 
 ## 📊 Dashboard
 

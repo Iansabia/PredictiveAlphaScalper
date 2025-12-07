@@ -1,0 +1,202 @@
+{
+  "backtests": [
+    {
+      "symbol": "BTC/USD",
+      "bars": 7436,
+      "total_return": 0.06148318083489066,
+      "sharpe": 7.1890555368272375,
+      "max_dd": -0.021416922948122728,
+      "win_rate": 0.4533333333333333,
+      "profit_factor": 1.5683999344849482,
+      "total_trades": 150,
+      "buy_hold_return": -0.020511976814968857,
+      "alpha": 0.08199515764985951
+    },
+    {
+      "symbol": "ETH/USD",
+      "bars": 6596,
+      "total_return": 0.06602666222976375,
+      "sharpe": 5.054975496199125,
+      "max_dd": -0.05208596185877534,
+      "win_rate": 0.43548387096774194,
+      "profit_factor": 1.3958184148056783,
+      "total_trades": 124,
+      "buy_hold_return": 0.009967399609193128,
+      "alpha": 0.05605926262057062
+    },
+    {
+      "symbol": "DOGE/USD",
+      "bars": 5203,
+      "total_return": 0.05432037518405879,
+      "sharpe": 6.106921815384986,
+      "max_dd": -0.024314504663880177,
+      "win_rate": 0.48717948717948717,
+      "profit_factor": 1.5228406972645863,
+      "total_trades": 78,
+      "buy_hold_return": -0.053272179627601224,
+      "alpha": 0.10759255481166002
+    },
+    {
+      "symbol": "SOL/USD",
+      "bars": 5758,
+      "total_return": 0.03090884211185403,
+      "sharpe": 3.03733279672401,
+      "max_dd": -0.037629053737351245,
+      "win_rate": 0.40625,
+      "profit_factor": 1.1846346469229965,
+      "total_trades": 128,
+      "buy_hold_return": -0.057845659163987095,
+      "alpha": 0.08875450127584113
+    },
+    {
+      "symbol": "XRP/USD",
+      "bars": 5467,
+      "total_return": -0.029617537881554454,
+      "sharpe": -2.907934510766709,
+      "max_dd": -0.0671405931932633,
+      "win_rate": 0.3194444444444444,
+      "profit_factor": 0.8564257840317376,
+      "total_trades": 144,
+      "buy_hold_return": -0.06236724124425774,
+      "alpha": 0.03274970336270329
+    },
+    {
+      "symbol": "LINK/USD",
+      "bars": 6271,
+      "total_return": 0.015901566520587804,
+      "sharpe": 1.332810516468124,
+      "max_dd": -0.08137628463317384,
+      "win_rate": 0.3888888888888889,
+      "profit_factor": 1.0645832726446902,
+      "total_trades": 162,
+      "buy_hold_return": 0.015359367423818604,
+      "alpha": 0.0005421990967692004
+    },
+    {
+      "symbol": "LTC/USD",
+      "bars": 5173,
+      "total_return": -0.0733295688795,
+      "sharpe": -11.093416411776365,
+      "max_dd": -0.08916632979733506,
+      "win_rate": 0.2682926829268293,
+      "profit_factor": 0.4700317933705216,
+      "total_trades": 82,
+      "buy_hold_return": -0.02146730756822246,
+      "alpha": -0.05186226131127754
+    },
+    {
+      "symbol": "AVAX/USD",
+      "bars": 5682,
+      "total_return": -0.03701447329430637,
+      "sharpe": -3.9271329100696373,
+      "max_dd": -0.07067415480901558,
+      "win_rate": 0.336,
+      "profit_factor": 0.8042510935641145,
+      "total_trades": 125,
+      "buy_hold_return": -0.01756392212057245,
+      "alpha": -0.01945055117373392
+    },
+    {
+      "symbol": "SHIB/USD",
+      "bars": 7407,
+      "total_return": 0.01860658192157862,
+      "sharpe": 1.4471431362021425,
+      "max_dd": -0.06642423170280748,
+      "win_rate": 0.38372093023255816,
+      "profit_factor": 1.0769072342542916,
+      "total_trades": 172,
+      "buy_hold_return": -0.02009456264775411,
+      "alpha": 0.03870114456933273
+    },
+    {
+      "symbol": "DOT/USD",
+      "bars": 5290,
+      "total_return": 0.043205851129520745,
+      "sharpe": 4.1248092210756075,
+      "max_dd": -0.02498057523005333,
+      "win_rate": 0.49056603773584906,
+      "profit_factor": 1.2736242886044657,
+      "total_trades": 106,
+      "buy_hold_return": -0.06805108967488382,
+      "alpha": 0.11125694080440457
+    }
+  ],
+  "monte_carlo": [
+    {
+      "symbol": "BTC/USD",
+      "mean_return": 0.04219984085179382,
+      "median_return": 0.04211503379275687,
+      "std_return": 0.013279375941937262,
+      "worst_return": 0.012918718263251212,
+      "best_return": 0.06655508512917266,
+      "prob_profit": 100.0,
+      "mean_sharpe": 4.99848191678454,
+      "mean_dd": -0.026572604116101215,
+      "mean_wr": 0.41956687249863006
+    },
+    {
+      "symbol": "ETH/USD",
+      "mean_return": 0.04791072419221076,
+      "median_return": 0.045633984248651685,
+      "std_return": 0.01831541356878242,
+      "worst_return": 0.017892044625604613,
+      "best_return": 0.08714825303758043,
+      "prob_profit": 100.0,
+      "mean_sharpe": 3.782442536349487,
+      "mean_dd": -0.053080714531597566,
+      "mean_wr": 0.4109010441987585
+    },
+    {
+      "symbol": "DOGE/USD",
+      "mean_return": 0.056667529852656356,
+      "median_return": 0.057463843442608194,
+      "std_return": 0.011062847403374165,
+      "worst_return": 0.03588467570235909,
+      "best_return": 0.07941372037735084,
+      "prob_profit": 100.0,
+      "mean_sharpe": 6.253648726522457,
+      "mean_dd": -0.02566762408804319,
+      "mean_wr": 0.4785720381776877
+    },
+    {
+      "symbol": "SOL/USD",
+      "mean_return": 0.03861561508032659,
+      "median_return": 0.034775692560722236,
+      "std_return": 0.019599830619647908,
+      "worst_return": 0.012079876864403923,
+      "best_return": 0.08188749860138385,
+      "prob_profit": 100.0,
+      "mean_sharpe": 3.686853543731715,
+      "mean_dd": -0.03499421113992089,
+      "mean_wr": 0.41541120850126556
+    }
+  ],
+  "stress_tests": {
+    "bull": {
+      "buy_hold_return": 0.04442238956372668,
+      "bot_return": 0.008638854875284596,
+      "capture_ratio": 0.19447073784474428,
+      "trades": 22,
+      "win_rate": 0.36363636363636365,
+      "period": "2025-11-09 08:14:00+00:00 to 2025-11-10 00:53:00+00:00"
+    },
+    "bear": {
+      "buy_hold_return": -0.053735536925630566,
+      "bot_return": 0.00635802364715797,
+      "alpha_generated": 0.060093560572788536,
+      "max_dd": -0.01038498531335375,
+      "trades": 40,
+      "win_rate": 0.475,
+      "period": "2025-11-13 15:11:00+00:00 to 2025-11-14 08:05:00+00:00"
+    }
+  },
+  "summary": {
+    "avg_return": 1.5049147987689355,
+    "avg_sharpe": 1.0364564686268525,
+    "avg_win_rate": 39.69159675709132,
+    "total_trades": "1271",
+    "profitable_assets": "7/10",
+    "beat_buy_hold": "8/10"
+  },
+  "timestamp": "20251207_192019"
+}

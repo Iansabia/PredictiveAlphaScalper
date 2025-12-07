@@ -1,38 +1,145 @@
-# Indicator Settings
+# ==============================================================================
+# PREDICTIVE ALPHA SCALPER - Configuration
+# ==============================================================================
+# This file contains all tunable parameters for the trading strategy.
+# Carefully consider the implications before modifying these values.
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# INDICATOR SETTINGS
+# ------------------------------------------------------------------------------
 kalman:
   R: 1.0          # Measurement noise (high = trust data less)
   Q: 0.001        # Process noise (low = trend persists)
 
 zlmacd:
-  fast: 5         # ULTRA FAST - was 12 (catches tiny moves)
-  slow: 13        # ULTRA FAST - was 26 (very responsive)
-  signal: 3       # ULTRA FAST - was 9 (quick signals)
+  fast: 8         # Fast DEMA period (default: 8, range: 5-12)
+  slow: 21        # Slow DEMA period (default: 21, range: 17-26)
+  signal: 9       # Signal line smoothing (default: 9)
 
 bollinger:
-  length: 10      # Faster - was 20
-  std: 2.0
+  length: 10      # BB period (faster for scalping)
+  std: 2.0        # Standard deviations
 
 stochastic:
-  k: 7            # Faster - was 14
-  d: 3
-  smooth: 1       # Faster - was 3
+  k: 7            # %K period (faster than standard 14)
+  d: 3            # %D smoothing
+  smooth: 1       # %K smoothing
 
-# Strategy Settings
+# ------------------------------------------------------------------------------
+# STRATEGY SETTINGS
+# ------------------------------------------------------------------------------
 strategy:
-  proximity_threshold: 0.05   # 5% - MUCH more lenient (was 1%)
-  stoch_oversold: 30          # Easier to trigger - was 20
-  stoch_overbought: 70        # Easier to trigger - was 80
+  # Core thresholds
+  proximity_threshold: 0.01   # 1% - crossover price proximity threshold
+  stoch_oversold: 30          # Stochastic oversold level
+  stoch_overbought: 70        # Stochastic overbought level
 
-# Risk Settings
+  # Volatility filter (ATR as % of price)
+  min_atr_pct: 0.0008         # 0.08% - minimum volatility for entry
+  max_atr_pct: 0.0035         # 0.35% - maximum volatility (avoid whipsaws)
+
+  # ADX (Trend Strength) Settings
+  adx_threshold: 15           # Base ADX threshold (range: 10-25)
+  dynamic_adx: true           # Enable dynamic ADX based on volatility
+  adx_low_vol_boost: 5        # Increase threshold in low volatility
+
+  # Profit thresholds
+  min_profit_pct: 0.005       # 0.5% - minimum profit target
+  reversal_exit_profit_pct: 0.004  # 0.4% - require profit before MACD exit
+  min_hold_bars: 5            # Minimum bars before non-SL exit
+
+  # Regime Filter
+  use_regime_filter: true     # Filter trades based on market regime
+  regime_lookback: 100        # Bars for regime SMA calculation
+  regime_threshold: 0.03      # 3% - bull/bear regime threshold
+
+  # RSI Confirmation
+  require_rsi_confirmation: true
+  rsi_period: 14
+  rsi_oversold: 30            # RSI oversold level
+  rsi_overbought: 70          # RSI overbought level
+
+  # Volume Confirmation (disable if getting NaN)
+  require_volume_confirmation: false
+  min_volume_ratio: 0.8       # Volume relative to 20-bar average
+  volume_lookback: 20         # Bars for average volume calculation
+
+  # Momentum Persistence (NEW)
+  require_momentum_persistence: true  # Require consistent momentum
+  momentum_persistence_bars: 3        # Bars of consistent momentum required
+
+  # Dynamic Time Exits (NEW)
+  dynamic_time_exit: true             # Extend hold time for profitable trades
+  profit_extension_threshold: 0.005   # 0.5% profit to trigger extension
+  profit_extension_multiplier: 1.5    # Multiply max_candles by this
+
+  # Trailing Stop Acceleration (NEW)
+  trailing_acceleration: true         # Tighten trailing stop in profit
+  acceleration_profit_threshold: 0.01 # 1% profit to accelerate
+  accelerated_atr_divisor: 2.0        # Divide ATR multiplier by this
+
+# ------------------------------------------------------------------------------
+# RISK MANAGEMENT
+# ------------------------------------------------------------------------------
 risk:
-  atr_period: 7               # Faster ATR - was 14
-  atr_multiplier: 1.0         # Tighter stops for scalping - was 1.5
-  max_candles_open: 1         # VERY fast exit - was 3
-  risk_per_trade: 0.01        # 1% risk per trade
-  max_daily_loss: 0.10        # 10% daily max loss - was 3%
+  # ATR Settings
+  atr_period: 7               # ATR calculation period (faster for scalping)
+  atr_multiplier: 3.0         # Default stop loss = entry +/- (ATR * multiplier)
+  max_candles_open: 15        # Default max bars before time stop
 
-# Trading Settings
+  # Position Sizing
+  risk_per_trade: 0.01        # 1% risk per trade
+  max_daily_loss: 0.10        # 10% maximum daily loss
+  max_spread_pct: 0.0075      # 0.75% max bid-ask spread
+  max_concurrent_positions: 3 # Maximum simultaneous positions
+
+  # Dynamic Position Sizing
+  dynamic_sizing: true        # Scale position size with volatility
+  high_vol_risk_factor: 0.5   # Halve size when vol > max_atr_pct
+
+  # Kelly Criterion (NEW) - Optimal sizing based on win rate
+  use_kelly: false            # Enable Kelly criterion sizing
+  kelly_fraction: 0.5         # Use half-Kelly for safety
+  min_trades_for_kelly: 30    # Minimum trades before using Kelly
+  default_win_rate: 0.55      # Assumed win rate before enough data
+  default_win_loss_ratio: 1.5 # Assumed avg win / avg loss
+
+  # Drawdown Scaling (NEW)
+  use_drawdown_scaling: true      # Reduce size during drawdowns
+  max_drawdown_threshold: 0.05    # 5% drawdown triggers scaling
+  drawdown_scale_factor: 0.5      # Reduce to 50% size at max DD
+
+# ------------------------------------------------------------------------------
+# ASYMMETRIC LONG/SHORT SETTINGS
+# Crypto is bullish-biased, so longs get wider stops + longer holds
+# ------------------------------------------------------------------------------
+long:
+  atr_multiplier: 4.0         # Wider stops for longs (1.33x default)
+  max_candles: 30             # Hold longs longer (2x default)
+
+short:
+  atr_multiplier: 2.5         # Tighter stops for shorts
+  max_candles: 12             # Exit shorts faster
+
+# ------------------------------------------------------------------------------
+# TRADING SETTINGS
+# ------------------------------------------------------------------------------
 trading:
-  symbol: "SPY"
-  timeframe: "1Min"
-  warmup_bars: 30             # Start trading faster - was 100
+  symbol: "SPY"               # Default symbol (can be overridden via CLI)
+  timeframe: "1Min"           # Bar timeframe
+  warmup_bars: 100            # Bars needed before trading (for regime SMA)
+
+# ------------------------------------------------------------------------------
+# INVERSE ETF SETTINGS
+# For crypto shorting in US states without perpetual futures access
+# When a SHORT signal fires on BTC/USD, we BUY the inverse ETF instead
+# ------------------------------------------------------------------------------
+inverse_etf:
+  enabled: true
+  mapping:
+    BTC/USD: BITI             # ProShares Short Bitcoin (-1x)
+    ETH/USD: SETH             # ProShares Short Ether (-1x)
+  # Leveraged alternatives (more aggressive):
+  # BTC/USD: SBIT             # ProShares UltraShort Bitcoin (-2x)
+  # ETH/USD: ETHD             # ProShares UltraShort Ether (-2x)

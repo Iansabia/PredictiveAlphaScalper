@@ -37,23 +37,31 @@ class AlpacaClient:
     def get_position(self, symbol: str) -> dict | None:
         """Get current position for symbol."""
         try:
-            pos = self.trading.get_open_position(symbol)
+            # Normalize symbol: Alpaca Positions use "BTCUSD", but orders use "BTC/USD"
+            api_symbol = symbol.replace("/", "")
+            pos = self.trading.get_open_position(api_symbol)
             return {
-                'symbol': pos.symbol,
-                'qty': int(pos.qty),
-                'side': 'long' if int(pos.qty) > 0 else 'short',
+                'symbol': pos.symbol, # Returns "BTCUSD"
+                'qty': float(pos.qty), # Ensure float
+                'side': 'long' if float(pos.qty) > 0 else 'short',
                 'entry_price': float(pos.avg_entry_price),
                 'current_price': float(pos.current_price),
                 'unrealized_pnl': float(pos.unrealized_pl),
             }
-        except Exception:
-            return None
+        except Exception as e:
+            # Only suppress "Position not found" errors (404)
+            # Raise Auth errors or other issues so we don't assume closed
+            err_str = str(e)
+            if "position not found" in err_str.lower() or "404" in err_str:
+                return None
+            raise e
     
     def get_bars(
         self,
         symbol: str,
         timeframe: str = "1Min",
-        limit: int = 200
+        limit: int = 200,
+        start_date: datetime | None = None
     ) -> pd.DataFrame:
         """Get historical bars for stocks or crypto."""
         tf_map = {
@@ -66,13 +74,17 @@ class AlpacaClient:
 
         # Detect if this is a crypto symbol (contains /)
         is_crypto = '/' in symbol
+        
+        # Default start date if not provided
+        if start_date is None:
+            start_date = datetime.now() - timedelta(days=5)
 
         if is_crypto:
             # Crypto request
             request = CryptoBarsRequest(
                 symbol_or_symbols=[symbol],
                 timeframe=tf_map.get(timeframe, TimeFrame.Minute),
-                start=datetime.now() - timedelta(days=5),
+                start=start_date,
                 limit=limit
             )
             bars = self.crypto_data.get_crypto_bars(request)
@@ -81,7 +93,7 @@ class AlpacaClient:
             request = StockBarsRequest(
                 symbol_or_symbols=[symbol],
                 timeframe=tf_map.get(timeframe, TimeFrame.Minute),
-                start=datetime.now() - timedelta(days=5),
+                start=start_date,
                 limit=limit
             )
             bars = self.stock_data.get_stock_bars(request)
@@ -140,3 +152,58 @@ class AlpacaClient:
         """Get order status."""
         order = self.trading.get_order_by_id(order_id)
         return order.status.value
+
+    def get_all_positions(self) -> list[dict]:
+        """Get all open positions."""
+        try:
+            positions = self.trading.get_all_positions()
+            return [{
+                'symbol': p.symbol,
+                'qty': float(p.qty),
+                'side': 'long' if float(p.qty) > 0 else 'short',
+                'entry_price': float(p.avg_entry_price),
+                'current_price': float(p.current_price),
+                'unrealized_pnl': float(p.unrealized_pl)
+            } for p in positions]
+        except Exception as e:
+            logger.error(f"Failed to get all positions: {e}")
+            return []
+
+    def get_latest_quote(self, symbol: str) -> dict | None:
+        """Get latest bid/ask for symbol."""
+        try:
+            is_crypto = '/' in symbol
+            if is_crypto:
+                # Use CryptoHistoricalDataClient to get latest quote (requires special request)
+                from alpaca.data.requests import CryptoLatestQuoteRequest
+                req = CryptoLatestQuoteRequest(symbol_or_symbols=symbol)
+                quote = self.crypto_data.get_crypto_latest_quote(req)
+                # Parse response (dictionary formatted as {symbol: quote_obj})
+                q = quote[symbol]
+                return {'bid': q.bid_price, 'ask': q.ask_price}
+            else:
+                # Use StockHistoricalDataClient
+                from alpaca.data.requests import StockLatestQuoteRequest
+                req = StockLatestQuoteRequest(symbol_or_symbols=symbol)
+                quote = self.stock_data.get_stock_latest_quote(req)
+                q = quote[symbol]
+                return {'bid': q.bid_price, 'ask': q.ask_price}
+        except Exception as e:
+            logger.error(f"Failed to get quote for {symbol}: {e}")
+    def get_latest_trade(self, symbol: str) -> float | None:
+        """Get latest trade price for symbol."""
+        try:
+            is_crypto = '/' in symbol
+            if is_crypto:
+                from alpaca.data.requests import CryptoLatestTradeRequest
+                req = CryptoLatestTradeRequest(symbol_or_symbols=symbol)
+                trade = self.crypto_data.get_crypto_latest_trade(req)
+                return trade[symbol].price
+            else:
+                from alpaca.data.requests import StockLatestTradeRequest
+                req = StockLatestTradeRequest(symbol_or_symbols=symbol)
+                trade = self.stock_data.get_stock_latest_trade(req)
+                return trade[symbol].price
+        except Exception as e:
+            logger.error(f"Failed to get trade for {symbol}: {e}")
+            return None

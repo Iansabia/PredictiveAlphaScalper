@@ -68,41 +68,28 @@ class Backtester:
             if position is not None:
                 candles_held += 1
                 
-                # Stop loss check
-                stop_hit = False
-                if position_side == SignalType.LONG and row['low'] <= position['stop_loss']:
-                    exit_price = position['stop_loss']
-                    stop_hit = True
-                elif position_side == SignalType.SHORT and row['high'] >= position['stop_loss']:
-                    exit_price = position['stop_loss']
-                    stop_hit = True
-                
-                if stop_hit:
-                    pnl = self._calc_pnl(position_side, entry_price, exit_price, position['qty'])
-                    equity += pnl - self.commission
-                    trades.append({
-                        'entry_idx': entry_idx, 'exit_idx': i,
-                        'side': position_side, 'entry': entry_price,
-                        'exit': exit_price, 'pnl': pnl, 'reason': 'stop_loss',
-                        'bars_held': candles_held
-                    })
-                    position = None
-                    continue
-                
-                # Check other exits
+                # Delegate ALL exit logic to SignalGenerator (Stop Loss, MACD Reversal, Profit Target, Time Stop)
+                # We pass the stored stop_loss price to check_exit, which now handles the "price <= stop_loss" check
                 exit_signal = self.signals.check_exit(
-                    row, position_side, entry_price, candles_held
+                    row, position_side, entry_price, candles_held,
+                    stop_loss_price=position.get('stop_loss')
                 )
+
                 if exit_signal:
-                    pnl = self._calc_pnl(position_side, entry_price, exit_signal.price, position['qty'])
-                    equity += pnl - self.commission
-                    trades.append({
-                        'entry_idx': entry_idx, 'exit_idx': i,
-                        'side': position_side, 'entry': entry_price,
-                        'exit': exit_signal.price, 'pnl': pnl, 
-                        'reason': exit_signal.reason, 'bars_held': candles_held
-                    })
-                    position = None
+                    if exit_signal.type == SignalType.UPDATE_STOP:
+                        # Logic to update trailing stop in backtest
+                        if position:
+                            position['stop_loss'] = exit_signal.stop_loss
+                    else:
+                        pnl = self._calc_pnl(position_side, entry_price, exit_signal.price, position['qty'])
+                        equity += pnl - self.commission
+                        trades.append({
+                            'entry_idx': entry_idx, 'exit_idx': i,
+                            'side': position_side, 'entry': entry_price,
+                            'exit': exit_signal.price, 'pnl': pnl, 
+                            'reason': exit_signal.reason, 'bars_held': candles_held
+                        })
+                        position = None
             
             # Check entries (only if no position)
             if position is None:

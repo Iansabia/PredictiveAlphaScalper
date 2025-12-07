@@ -10,6 +10,12 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from datetime import datetime
 from dotenv import load_dotenv
+
+# Add project root to path for imports
+import sys
+import os
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
 from src.trading.alpaca_client import AlpacaClient
 from src.backtest import Backtester
 from src.utils.logger import setup_logger
@@ -25,6 +31,19 @@ class MonteCarloSimulator:
         self.initial_capital = initial_capital
         self.commission = commission
         self.logger = setup_logger()
+
+        # Calculate buy-and-hold benchmark
+        self.buy_hold_return = (df['close'].iloc[-1] / df['close'].iloc[0] - 1)
+        self.buy_hold_equity = self._calc_buy_hold_equity(df)
+
+    def _calc_buy_hold_equity(self, df: pd.DataFrame) -> np.ndarray:
+        """Calculate buy-and-hold equity curve."""
+        returns = df['close'].pct_change().fillna(0)
+        # Start from warmup period to match strategy equity curve length
+        warmup = self.config['trading']['warmup_bars']
+        returns = returns.iloc[warmup:]
+        equity = self.initial_capital * (1 + returns).cumprod()
+        return equity.values
 
     def run(self):
         """Run Monte Carlo simulations."""
@@ -106,6 +125,13 @@ class MonteCarloSimulator:
         prob_profit = profitable / len(results_df) * 100
         print(f"{prob_profit:.1f}% ({profitable}/{len(results_df)} simulations)")
 
+        print(f"\n--- Buy & Hold Benchmark ---")
+        print(f"Buy & Hold Return: {self.buy_hold_return*100:.2f}%")
+        beat_bh = (results_df['total_return'] > self.buy_hold_return).sum()
+        prob_beat = beat_bh / len(results_df) * 100
+        print(f"Prob. of Beating B&H: {prob_beat:.1f}% ({beat_bh}/{len(results_df)} simulations)")
+        print(f"Avg Alpha vs B&H: {(results_df['total_return'].mean() - self.buy_hold_return)*100:.2f}%")
+
         print(f"{'='*60}\n")
 
     def plot_results(self, results_df: pd.DataFrame, symbol: str):
@@ -116,11 +142,11 @@ class MonteCarloSimulator:
         ax1 = plt.subplot(3, 3, 1)
         returns_pct = results_df['total_return'] * 100
         ax1.hist(returns_pct, bins=30, edgecolor='black', alpha=0.7, color='steelblue')
-        ax1.axvline(returns_pct.mean(), color='red', linestyle='--', linewidth=2, label=f'Mean: {returns_pct.mean():.2f}%')
-        ax1.axvline(returns_pct.median(), color='green', linestyle='--', linewidth=2, label=f'Median: {returns_pct.median():.2f}%')
+        ax1.axvline(returns_pct.mean(), color='red', linestyle='--', linewidth=2, label=f'Strategy Mean: {returns_pct.mean():.2f}%')
+        ax1.axvline(self.buy_hold_return * 100, color='blue', linestyle='-', linewidth=2, label=f'Buy & Hold: {self.buy_hold_return*100:.2f}%')
         ax1.set_xlabel('Total Return (%)')
         ax1.set_ylabel('Frequency')
-        ax1.set_title('Distribution of Returns')
+        ax1.set_title('Strategy Returns vs Buy & Hold')
         ax1.legend()
         ax1.grid(True, alpha=0.3)
 
@@ -132,11 +158,13 @@ class MonteCarloSimulator:
                 ax2.plot(equity_curve.values, alpha=0.3, linewidth=0.5, color='gray')
         # Highlight mean
         mean_equity = np.mean([row['equity_curve'].values for _, row in results_df.iterrows()], axis=0)
-        ax2.plot(mean_equity, color='red', linewidth=2, label='Mean Path')
-        ax2.axhline(self.initial_capital, color='black', linestyle='--', linewidth=1)
+        ax2.plot(mean_equity, color='red', linewidth=2, label='Strategy Mean')
+        # Buy and hold benchmark
+        ax2.plot(self.buy_hold_equity, color='blue', linewidth=2, linestyle='--', label='Buy & Hold')
+        ax2.axhline(self.initial_capital, color='black', linestyle='--', linewidth=1, alpha=0.5)
         ax2.set_xlabel('Time (bars)')
         ax2.set_ylabel('Equity ($)')
-        ax2.set_title('Equity Curves (50 paths shown)')
+        ax2.set_title('Equity Curves vs Buy & Hold')
         ax2.legend()
         ax2.grid(True, alpha=0.3)
 
