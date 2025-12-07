@@ -6,7 +6,10 @@ from src.strategy.signals import SignalGenerator, SignalType
 
 @pytest.fixture
 def config():
-    with open('config/settings.yaml') as f:
+    import os
+    test_dir = os.path.dirname(os.path.abspath(__file__))
+    config_path = os.path.join(test_dir, '..', 'config', 'settings.yaml')
+    with open(config_path) as f:
         return yaml.safe_load(f)
 
 @pytest.fixture
@@ -18,13 +21,13 @@ def sample_data():
     data = {
         'kalman_price': [100, 102, 101, 103, 105],
         'vwap': [99, 101, 102, 102, 104],
-        'stoch_k': [15, 25, 18, 85, 90],
+        'stoch_k': [15, 25, 18, 50, 90],
         'histogram': [-0.5, 0.2, -0.1, 0.3, 0.4],
         'kalman_slope': [0.1, 0.1, -0.05, 0.2, 0.2],
         'crossover_price': [102.1, 101.9, 101.1, 102.8, 104.9],
         'close': [102, 101.8, 101.2, 102.9, 105.1],
         'atr': [0.5, 0.5, 0.5, 0.5, 0.5],
-        'bb_upper': [103, 103, 103, 104, 106],
+        'bb_upper': [103, 103, 103, 105, 106],
         'bb_lower': [101, 101, 100, 102, 104],
     }
     return pd.DataFrame(data)

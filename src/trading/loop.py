@@ -99,14 +99,16 @@ class TradingLoop:
                     self.executor.execute_signal(signal, qty)
                     return
             
-            # Short
-            signal = self.signals.check_short_entry(row, prev_row)
-            if signal:
-                qty = self.risk.calculate_position_size(
-                    equity, signal.price, signal.stop_loss
-                )
-                if qty > 0:
-                    self.executor.execute_signal(signal, qty)
+            # Short (only for non-crypto - crypto requires owning the asset to short)
+            is_crypto = '/' in self.symbol
+            if not is_crypto:
+                signal = self.signals.check_short_entry(row, prev_row)
+                if signal:
+                    qty = self.risk.calculate_position_size(
+                        equity, signal.price, signal.stop_loss
+                    )
+                    if qty > 0:
+                        self.executor.execute_signal(signal, qty)
         
         # Log status
         pos_status = f"Position: {self.executor.position.side.name if self.executor.position else 'FLAT'}"

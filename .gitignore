@@ -1,14 +1,55 @@
+# Environment variables
 .env
+.env.local
+
+# Python
 __pycache__/
-*.pyc
-venv/
-logs/*.log
-.pytest_cache/
-*.egg-info/
-dist/
+*.py[cod]
+*$py.class
+*.so
+.Python
 build/
+develop-eggs/
+dist/
+downloads/
+eggs/
 .eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
 *.egg
-.mypy_cache/
+
+# Virtual environments
+venv/
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+logs/
+/tmp/
+
+# Pytest
+.pytest_cache/
 .coverage
 htmlcov/
+
+# macOS
+.DS_Store
+
+# Trading data
+*.csv
+*.db
+backtest_results/
