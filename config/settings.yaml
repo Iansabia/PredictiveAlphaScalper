@@ -69,6 +69,10 @@ strategy:
   require_momentum_persistence: true  # Require consistent momentum
   momentum_persistence_bars: 3        # Bars of consistent momentum required
 
+  # MACD Convergence/Peak Confirmation (NEW)
+  require_macd_convergence: true      # Wait for MACD to converge/peak before entry
+  macd_convergence_lookback: 3        # Bars to look back for peak detection
+
   # Dynamic Time Exits (NEW)
   dynamic_time_exit: true             # Extend hold time for profitable trades
   profit_extension_threshold: 0.005   # 0.5% profit to trigger extension
@@ -133,13 +137,34 @@ trading:
 # ------------------------------------------------------------------------------
 # INVERSE ETF SETTINGS
 # For crypto shorting in US states without perpetual futures access
-# When a SHORT signal fires on BTC/USD, we BUY the inverse ETF instead
+# When a SHORT signal fires on crypto, we BUY the inverse ETF instead
 # ------------------------------------------------------------------------------
 inverse_etf:
   enabled: true
   mapping:
+    # Top Tier Coins (Elite Performers)
     BTC/USD: BITI             # ProShares Short Bitcoin (-1x)
     ETH/USD: SETH             # ProShares Short Ether (-1x)
-  # Leveraged alternatives (more aggressive):
+    DOGE/USD: BITI            # Use Bitcoin inverse as proxy (DOGE tracks BTC)
+    DOT/USD: BITI             # Use Bitcoin inverse as proxy
+    
+    # Tier 2 Coins (Strong Performers)
+    UNI/USD: BITI             # Use Bitcoin inverse as proxy
+    SHIB/USD: BITI            # Use Bitcoin inverse as proxy
+    
+    # Tier 3 Coins (Solid Performers)
+    SOL/USD: BITI             # Use Bitcoin inverse as proxy
+    AAVE/USD: BITI            # Use Bitcoin inverse as proxy
+    GRT/USD: BITI             # Use Bitcoin inverse as proxy
+    
+    # Tier 4 Coins (Marginal Performers)
+    SUSHI/USD: BITI           # Use Bitcoin inverse as proxy
+    LINK/USD: BITI            # Use Bitcoin inverse as proxy
+    
+  # Note: Most crypto inverse ETFs track Bitcoin (BITI) or Ethereum (SETH)
+  # For coins without direct inverse ETFs, we use BITI as a proxy
+  # since most altcoins correlate strongly with Bitcoin
+  #
+  # Leveraged alternatives (more aggressive, higher risk):
   # BTC/USD: SBIT             # ProShares UltraShort Bitcoin (-2x)
   # ETH/USD: ETHD             # ProShares UltraShort Ether (-2x)

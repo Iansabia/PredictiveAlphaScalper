@@ -62,6 +62,66 @@ class MomentumState:
             return all(h > 0 for h in recent) or (recent[-1] > recent[0])
         else:  # short
             return all(h < 0 for h in recent) or (recent[-1] < recent[0])
+    
+    def has_histogram_peaked(self, direction: str, lookback: int = 3) -> bool:
+        """
+        Check if histogram has peaked (was rising, now decreasing or stable).
+        This indicates MACD convergence or peak momentum.
+        
+        For longs: Histogram was rising, now decreasing (but still positive) = convergence
+        For shorts: Histogram was falling, now increasing (but still negative) = convergence
+        """
+        if len(self.histogram_history) < lookback + 1:
+            return False  # Not enough data
+        
+        recent = self.histogram_history[-(lookback + 1):]
+        
+        if direction == 'long':
+            # Check if histogram was rising then started decreasing
+            # Peak detection: find max, then check if current is decreasing from peak
+            if len(recent) < 3:
+                return False
+            
+            # Find peak in recent history
+            peak_idx = np.argmax([abs(h) for h in recent[:-1]])  # Exclude current bar
+            peak_val = recent[peak_idx]
+            current_val = recent[-1]
+            
+            # For longs: peak should be positive, and current should be decreasing from peak
+            # OR histogram is converging (decreasing but still positive)
+            if peak_val > 0 and current_val > 0:
+                # Check if we're past the peak (current < peak)
+                if current_val < peak_val:
+                    return True
+                # Check if histogram is converging (decreasing trend)
+                if len(recent) >= 3:
+                    trend = recent[-1] - recent[-2]
+                    prev_trend = recent[-2] - recent[-3]
+                    # Was rising, now decreasing = convergence
+                    if prev_trend > 0 and trend <= 0:
+                        return True
+        else:  # short
+            # Similar logic but inverted for shorts
+            if len(recent) < 3:
+                return False
+            
+            peak_idx = np.argmin([abs(h) for h in recent[:-1]])
+            peak_val = recent[peak_idx]
+            current_val = recent[-1]
+            
+            if peak_val < 0 and current_val < 0:
+                # For shorts: peak should be negative, current should be increasing from peak
+                if current_val > peak_val:
+                    return True
+                # Check convergence (increasing trend from negative)
+                if len(recent) >= 3:
+                    trend = recent[-1] - recent[-2]
+                    prev_trend = recent[-2] - recent[-3]
+                    # Was falling, now increasing = convergence
+                    if prev_trend < 0 and trend >= 0:
+                        return True
+        
+        return False
 
 class SignalGenerator:
     """
@@ -128,6 +188,10 @@ class SignalGenerator:
         # NEW: Momentum persistence settings
         self.require_momentum_persistence = config['strategy'].get('require_momentum_persistence', True)
         self.momentum_persistence_bars = config['strategy'].get('momentum_persistence_bars', 3)
+        
+        # NEW: MACD convergence/peak confirmation
+        self.require_macd_convergence = config['strategy'].get('require_macd_convergence', True)
+        self.macd_convergence_lookback = config['strategy'].get('macd_convergence_lookback', 3)
 
         # NEW: Dynamic time exit settings
         self.dynamic_time_exit = config['strategy'].get('dynamic_time_exit', True)
@@ -293,8 +357,54 @@ class SignalGenerator:
         if self.require_momentum_persistence:
             momentum_ok = momentum_state.is_momentum_persistent('long', self.momentum_persistence_bars)
 
+        # 10. MACD CONVERGENCE/PEAK CONFIRMATION (NEW)
+        # Wait for better entry timing - avoid entering when MACD is still diverging rapidly
+        # Enter when momentum is established but not exhausted
+        convergence_ok = True
+        if self.require_macd_convergence:
+            if len(momentum_state.histogram_history) >= 3:
+                recent_hist = momentum_state.histogram_history[-3:]
+                current_hist = recent_hist[-1]
+                prev_hist = recent_hist[-2]
+                prev2_hist = recent_hist[-3]
+                
+                # Strategy: Enter when histogram growth is SLOWING (not accelerating)
+                # This means momentum is established but not exhausted
+                current_growth = current_hist - prev_hist
+                prev_growth = prev_hist - prev2_hist
+                
+                # Allow entry if:
+                # 1. Histogram crossed recently (momentum just started)
+                if recent_hist[0] <= 0 and current_hist > 0:
+                    # After cross, wait for at least 1-2 bars of positive momentum
+                    if len(recent_hist) >= 2 and recent_hist[-2] > 0:
+                        convergence_ok = True
+                    else:
+                        convergence_ok = False  # Too early after cross
+                
+                # 2. Histogram growth is slowing (convergence starting)
+                elif current_hist > 0 and current_growth > 0 and current_growth < prev_growth:
+                    convergence_ok = True  # Growth slowing = good entry
+                
+                # 3. Histogram has been positive for a while and is stable/rising slowly
+                elif all(h > 0 for h in recent_hist) and current_growth >= 0:
+                    # Check if growth rate is moderate (not accelerating)
+                    if current_growth <= abs(prev_growth) * 1.5:  # Not accelerating too fast
+                        convergence_ok = True
+                    else:
+                        convergence_ok = False  # Still accelerating too fast
+                
+                # 4. Histogram peaked and is now decreasing slightly (convergence)
+                elif current_hist > 0 and current_growth < 0 and abs(current_growth) < abs(prev_growth):
+                    convergence_ok = True  # Decreasing slowly = convergence
+                
+                else:
+                    convergence_ok = False  # Too early or wrong pattern
+            else:
+                convergence_ok = False  # Not enough history
+
         # FINAL ENTRY CHECK
-        if valid_histogram and macd_above_signal and kalman_bullish and strong_trend and rsi_ok and volume_ok and momentum_ok:
+        if valid_histogram and macd_above_signal and kalman_bullish and strong_trend and rsi_ok and volume_ok and momentum_ok and convergence_ok:
             # Use asymmetric ATR multiplier for longs
             if pd.isna(atr_pct):
                 stop_loss = row['close'] * (1 - 0.003)
@@ -392,8 +502,49 @@ class SignalGenerator:
         if self.require_momentum_persistence:
             momentum_ok = momentum_state.is_momentum_persistent('short', self.momentum_persistence_bars)
 
+        # 10. MACD CONVERGENCE/PEAK CONFIRMATION (NEW)
+        convergence_ok = True
+        if self.require_macd_convergence:
+            if len(momentum_state.histogram_history) >= 3:
+                recent_hist = momentum_state.histogram_history[-3:]
+                current_hist = recent_hist[-1]
+                prev_hist = recent_hist[-2]
+                prev2_hist = recent_hist[-3]
+                
+                # Similar logic but inverted for shorts
+                current_decline = current_hist - prev_hist
+                prev_decline = prev_hist - prev2_hist
+                
+                # Allow entry if:
+                # 1. Histogram crossed recently (momentum just started)
+                if recent_hist[0] >= 0 and current_hist < 0:
+                    if len(recent_hist) >= 2 and recent_hist[-2] < 0:
+                        convergence_ok = True
+                    else:
+                        convergence_ok = False
+                
+                # 2. Histogram decline is slowing (convergence starting)
+                elif current_hist < 0 and current_decline < 0 and current_decline > prev_decline:
+                    convergence_ok = True
+                
+                # 3. Histogram has been negative for a while and is stable/falling slowly
+                elif all(h < 0 for h in recent_hist) and current_decline <= 0:
+                    if abs(current_decline) <= abs(prev_decline) * 1.5:
+                        convergence_ok = True
+                    else:
+                        convergence_ok = False
+                
+                # 4. Histogram bottomed and is now increasing slightly (convergence)
+                elif current_hist < 0 and current_decline > 0 and current_decline < abs(prev_decline):
+                    convergence_ok = True
+                
+                else:
+                    convergence_ok = False
+            else:
+                convergence_ok = False
+
         # FINAL ENTRY CHECK
-        if valid_histogram and macd_below_signal and kalman_bearish and strong_trend and rsi_ok and volume_ok and momentum_ok:
+        if valid_histogram and macd_below_signal and kalman_bearish and strong_trend and rsi_ok and volume_ok and momentum_ok and convergence_ok:
             # Use asymmetric ATR multiplier for shorts (tighter)
             if pd.isna(atr_pct):
                 stop_loss = row['close'] * (1 + 0.003)

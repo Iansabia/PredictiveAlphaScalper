@@ -1,0 +1,202 @@
+[
+  {
+    "symbol": "XOM",
+    "composite_score": 61.98067008095786,
+    "total_return": 0.022683871732895496,
+    "sharpe": 3.819501310503892,
+    "win_rate": 0.49230769230769234,
+    "total_trades": 65,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "HD",
+    "composite_score": 60.9099403135707,
+    "total_return": 0.038273366298528996,
+    "sharpe": 3.5140798776082147,
+    "win_rate": 0.47580645161290325,
+    "total_trades": 124,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "MSTR",
+    "composite_score": 59.49754126521223,
+    "total_return": 0.0924611695485338,
+    "sharpe": 2.729232297318971,
+    "win_rate": 0.4406779661016949,
+    "total_trades": 354,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "JPM",
+    "composite_score": 58.81477381012395,
+    "total_return": 0.027729126491305652,
+    "sharpe": 3.1185402307401366,
+    "win_rate": 0.45652173913043476,
+    "total_trades": 92,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "MSFT",
+    "composite_score": 52.3538751888448,
+    "total_return": 0.021993332490527245,
+    "sharpe": 1.5299696902915134,
+    "win_rate": 0.44171779141104295,
+    "total_trades": 163,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "LCID",
+    "composite_score": 52.310289638558814,
+    "total_return": 0.039044992873554875,
+    "sharpe": 1.4448052766027757,
+    "win_rate": 0.42105263157894735,
+    "total_trades": 304,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "IWM",
+    "composite_score": 51.152308593499974,
+    "total_return": 0.012449646849469864,
+    "sharpe": 1.2267877621761007,
+    "win_rate": 0.45871559633027525,
+    "total_trades": 109,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "PFE",
+    "composite_score": 47.8913006271489,
+    "total_return": 0.010555927719600731,
+    "sharpe": 0.6917048814337691,
+    "win_rate": 0.3842364532019704,
+    "total_trades": 203,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "SPY",
+    "composite_score": 47.65201079842816,
+    "total_return": 0.0013590882680716459,
+    "sharpe": 0.24711030704284936,
+    "win_rate": 0.5,
+    "total_trades": 46,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "UNH",
+    "composite_score": 47.21570404779043,
+    "total_return": 0.0060644012516768995,
+    "sharpe": 0.4040813506810842,
+    "win_rate": 0.4230769230769231,
+    "total_trades": 234,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "TGT",
+    "composite_score": 44.965519945594856,
+    "total_return": -0.0017469496981722477,
+    "sharpe": -0.045355123606575044,
+    "win_rate": 0.4046242774566474,
+    "total_trades": 173,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "GS",
+    "composite_score": 44.00923380252449,
+    "total_return": -0.006100380498864542,
+    "sharpe": -0.39301478339636253,
+    "win_rate": 0.4383561643835616,
+    "total_trades": 146,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "GOOGL",
+    "composite_score": 43.075909090950795,
+    "total_return": -0.011299802235095559,
+    "sharpe": -0.41867959849078923,
+    "win_rate": 0.39615384615384613,
+    "total_trades": 260,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "RIVN",
+    "composite_score": 40.48789720368059,
+    "total_return": -0.025323895797303268,
+    "sharpe": -0.8901937644663472,
+    "win_rate": 0.3758169934640523,
+    "total_trades": 306,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "NVDA",
+    "composite_score": 39.65770657656829,
+    "total_return": -0.02984502504207878,
+    "sharpe": -1.2651707772602248,
+    "win_rate": 0.42524916943521596,
+    "total_trades": 301,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "DIA",
+    "composite_score": 39.17359280877489,
+    "total_return": -0.006645167110016919,
+    "sharpe": -1.8576135296755778,
+    "win_rate": 0.5,
+    "total_trades": 20,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "QQQ",
+    "composite_score": 38.61137196388656,
+    "total_return": -0.01800567688225754,
+    "sharpe": -1.6173359266376919,
+    "win_rate": 0.41818181818181815,
+    "total_trades": 110,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "WMT",
+    "composite_score": 36.719445493090696,
+    "total_return": -0.021703949151845592,
+    "sharpe": -2.1441746609709633,
+    "win_rate": 0.3956043956043956,
+    "total_trades": 91,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "MRNA",
+    "composite_score": 36.1915091291479,
+    "total_return": -0.04980958473922554,
+    "sharpe": -2.1245755688812777,
+    "win_rate": 0.426056338028169,
+    "total_trades": 284,
+    "long_trades": 0,
+    "short_trades": 0
+  },
+  {
+    "symbol": "AAPL",
+    "composite_score": 36.139030534591974,
+    "total_return": -0.03997127741845063,
+    "sharpe": -2.7278445890644667,
+    "win_rate": 0.4097222222222222,
+    "total_trades": 144,
+    "long_trades": 0,
+    "short_trades": 0
+  }
+]

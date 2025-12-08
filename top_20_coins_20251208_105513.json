@@ -1,0 +1,146 @@
+[
+  {
+    "symbol": "DOGE/USD",
+    "composite_score": 66.86748798219791,
+    "total_return": 0.045528939747754626,
+    "sharpe": 5.1551509252437855,
+    "win_rate": 0.48,
+    "total_trades": 75
+  },
+  {
+    "symbol": "BTC/USD",
+    "composite_score": 66.49459385106337,
+    "total_return": 0.05150558573929593,
+    "sharpe": 5.747634701132789,
+    "win_rate": 0.43790849673202614,
+    "total_trades": 153
+  },
+  {
+    "symbol": "DOT/USD",
+    "composite_score": 61.350709019974026,
+    "total_return": 0.03980853821856261,
+    "sharpe": 3.601364424495028,
+    "win_rate": 0.4864864864864865,
+    "total_trades": 111
+  },
+  {
+    "symbol": "ETH/USD",
+    "composite_score": 59.03623991715946,
+    "total_return": 0.045183612692636814,
+    "sharpe": 3.2535442887929964,
+    "win_rate": 0.4,
+    "total_trades": 120
+  },
+  {
+    "symbol": "UNI/USD",
+    "composite_score": 54.01897510190231,
+    "total_return": 0.022761174582048408,
+    "sharpe": 1.900514909722957,
+    "win_rate": 0.4634146341463415,
+    "total_trades": 123
+  },
+  {
+    "symbol": "SHIB/USD",
+    "composite_score": 53.13142754158541,
+    "total_return": 0.025031994013441146,
+    "sharpe": 1.9460910895685932,
+    "win_rate": 0.3878787878787879,
+    "total_trades": 165
+  },
+  {
+    "symbol": "SOL/USD",
+    "composite_score": 49.200800330107555,
+    "total_return": 0.009637902958428021,
+    "sharpe": 0.9645320704971996,
+    "win_rate": 0.40875912408759124,
+    "total_trades": 137
+  },
+  {
+    "symbol": "AAVE/USD",
+    "composite_score": 48.91837125622537,
+    "total_return": 0.009171704088114638,
+    "sharpe": 0.9049964346422121,
+    "win_rate": 0.4057971014492754,
+    "total_trades": 138
+  },
+  {
+    "symbol": "GRT/USD",
+    "composite_score": 46.80028889696706,
+    "total_return": 0.0031886519762230454,
+    "sharpe": 0.38230734925346793,
+    "win_rate": 0.40816326530612246,
+    "total_trades": 98
+  },
+  {
+    "symbol": "SUSHI/USD",
+    "composite_score": 44.315578848139005,
+    "total_return": -0.0032537249169065034,
+    "sharpe": -0.14322823654542405,
+    "win_rate": 0.3897058823529412,
+    "total_trades": 136
+  },
+  {
+    "symbol": "LINK/USD",
+    "composite_score": 43.11910449580944,
+    "total_return": -0.00650149540489525,
+    "sharpe": -0.4348381731992423,
+    "win_rate": 0.38961038961038963,
+    "total_trades": 154
+  },
+  {
+    "symbol": "BAT/USD",
+    "composite_score": 36.78289518022256,
+    "total_return": -0.0385534350249327,
+    "sharpe": -2.258282828822991,
+    "win_rate": 0.43617021276595747,
+    "total_trades": 188
+  },
+  {
+    "symbol": "BCH/USD",
+    "composite_score": 36.475745338230645,
+    "total_return": -0.029144976210517634,
+    "sharpe": -2.7422169608156914,
+    "win_rate": 0.39416058394160586,
+    "total_trades": 137
+  },
+  {
+    "symbol": "CRV/USD",
+    "composite_score": 36.28459140941618,
+    "total_return": -0.04745864039064123,
+    "sharpe": -3.070704945926496,
+    "win_rate": 0.43103448275862066,
+    "total_trades": 174
+  },
+  {
+    "symbol": "AVAX/USD",
+    "composite_score": 35.65643215757285,
+    "total_return": -0.026309405607758525,
+    "sharpe": -2.6984098702388555,
+    "win_rate": 0.3333333333333333,
+    "total_trades": 120
+  },
+  {
+    "symbol": "XRP/USD",
+    "composite_score": 34.579239756968406,
+    "total_return": -0.03990488170468772,
+    "sharpe": -3.9362857858645577,
+    "win_rate": 0.30434782608695654,
+    "total_trades": 138
+  },
+  {
+    "symbol": "LTC/USD",
+    "composite_score": 32.64771152310393,
+    "total_return": -0.06580333114405804,
+    "sharpe": -10.126508648528791,
+    "win_rate": 0.2839506172839506,
+    "total_trades": 81
+  },
+  {
+    "symbol": "YFI/USD",
+    "composite_score": 29.722701383828422,
+    "total_return": -0.12011984541733749,
+    "sharpe": -16.702449411705054,
+    "win_rate": 0.25555555555555554,
+    "total_trades": 90
+  }
+]

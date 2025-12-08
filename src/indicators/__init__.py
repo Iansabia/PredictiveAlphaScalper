@@ -145,4 +145,7 @@ class IndicatorEngine:
             ), axis=1
         )
 
+        # Add prev_histogram for easier access in signals
+        result['prev_histogram'] = result['histogram'].shift(1)
+
         return result

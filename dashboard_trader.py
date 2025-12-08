@@ -277,17 +277,16 @@ class DashboardTrader:
     def analyze_trade_proximity(self, symbol: str, current_row: pd.Series, prev_row: pd.Series) -> dict:
         """
         Analyze how close we are to triggering a trade.
-        Updated to match 'Relaxed' logic in signals.py:
-        - ADX > 20
-        - Kalman Trend Alignment
-        - Histogram Cross OR Strengthening
+        Updated to match ACTUAL signal logic including regime, RSI, volume, momentum filters.
         """
         analysis = {
             'long_score': 0,
             'short_score': 0,
             'long_conditions': {},
             'short_conditions': {},
-            'blockers': []
+            'blockers': [],
+            'long_blockers': [],
+            'short_blockers': []
         }
 
         histogram = current_row.get('histogram', 0)
@@ -299,10 +298,31 @@ class DashboardTrader:
         atr_pct = current_row.get('atr_pct', 0)
         adx = current_row.get('adx', 0)
         kalman_slope = current_row.get('kalman_slope', 0)
+        regime = current_row.get('regime', 'SIDEWAYS')
+        rsi = current_row.get('rsi', 50)
+        rsi_rising = current_row.get('rsi_rising', True)
+        prev_rsi = prev_row.get('rsi', 50)
+        volume_ratio = current_row.get('volume_ratio', 1.0)
 
         min_atr = self.config['strategy'].get('min_atr_pct', 0.001)
         max_atr = self.config['strategy'].get('max_atr_pct', 0.0025)
-        adx_threshold = self.config['strategy'].get('adx_threshold', 20)  # Use config value
+        adx_threshold = self.config['strategy'].get('adx_threshold', 20)
+        use_regime_filter = self.config['strategy'].get('use_regime_filter', True)
+        require_rsi_confirmation = self.config['strategy'].get('require_rsi_confirmation', True)
+        require_volume_confirmation = self.config['strategy'].get('require_volume_confirmation', True)
+        require_momentum_persistence = self.config['strategy'].get('require_momentum_persistence', True)
+        min_volume_ratio = self.config['strategy'].get('min_volume_ratio', 1.0)
+        rsi_oversold = self.config['strategy'].get('rsi_oversold', 30)
+        rsi_overbought = self.config['strategy'].get('rsi_overbought', 70)
+
+        # Dynamic ADX threshold (matches signals.py logic)
+        if self.config['strategy'].get('dynamic_adx', True) and atr_pct and not pd.isna(atr_pct):
+            mid_vol = (min_atr + max_atr) / 2
+            adx_low_vol_boost = self.config['strategy'].get('adx_low_vol_boost', 5)
+            if atr_pct < mid_vol:
+                adx_threshold = adx_threshold + adx_low_vol_boost
+            elif atr_pct > max_atr * 0.8:
+                adx_threshold = max(10, adx_threshold - 5)
 
         # --- SHARED FILTERS (ADX & Volatility) ---
         
@@ -313,33 +333,41 @@ class DashboardTrader:
             if min_atr * 100 <= atr_pct_val <= max_atr * 100:
                 vol_met = True
             elif atr_pct_val < min_atr * 100:
-                analysis['blockers'].append(f"Low Vol: {atr_pct_val:.3f}% < {min_atr*100}%")
+                msg = f"Low Vol: {atr_pct_val:.3f}% < {min_atr*100}%"
+                analysis['blockers'].append(msg)
+                analysis['long_blockers'].append(msg)
+                analysis['short_blockers'].append(msg)
             else:
-                analysis['blockers'].append(f"High Vol: {atr_pct_val:.3f}% > {max_atr*100}%")
+                msg = f"High Vol: {atr_pct_val:.3f}% > {max_atr*100}%"
+                analysis['blockers'].append(msg)
+                analysis['long_blockers'].append(msg)
+                analysis['short_blockers'].append(msg)
         
-        # 2. ADX (Trend Strength) - uses config threshold (default 20)
+        # 2. ADX (Trend Strength)
         adx_long_met = adx > adx_threshold
         adx_short_met = adx > adx_threshold
         
-        # We only list ADX as a blocker if threshold not met
         if adx < adx_threshold:
-            analysis['blockers'].append(f"Weak Trend: ADX {adx:.1f} < {adx_threshold}") 
+            msg = f"Weak Trend: ADX {adx:.1f} < {adx_threshold}"
+            analysis['blockers'].append(msg)
+            analysis['long_blockers'].append(msg)
+            analysis['short_blockers'].append(msg) 
 
         # === LONG CONDITIONS ===
-        # 20 points for Volatility, 20 for ADX, 20 for Kalman, 20 for MACD, 20 for Histogram
+        # Points: Vol(15), ADX(15), Kalman(15), MACD(15), Hist(15), Regime(10), RSI(10), Volume(5)
         
-        if vol_met: analysis['long_score'] += 20
-        if adx_long_met: analysis['long_score'] += 20
+        if vol_met: analysis['long_score'] += 15
+        if adx_long_met: analysis['long_score'] += 15
         
-        # Kalman (Predictive)
+        # Kalman
         kalman_long = kalman_slope > 0
         if kalman_long: 
-            analysis['long_score'] += 20
+            analysis['long_score'] += 15
         
         # MACD
         macd_long = macd > signal
         if macd_long:
-            analysis['long_score'] += 20
+            analysis['long_score'] += 15
             
         # Histogram (Cross OR Rising)
         hist_cross_long = prev_histogram <= 0 and histogram > 0
@@ -347,45 +375,126 @@ class DashboardTrader:
         hist_long = hist_cross_long or hist_rising_long
         
         if hist_long:
-            analysis['long_score'] += 20
+            analysis['long_score'] += 15
+        
+        # REGIME FILTER (CRITICAL - blocks longs in BULL)
+        regime_ok = True
+        if use_regime_filter and regime == 'BULL':
+            regime_ok = False
+            msg = f"Regime BLOCK: BULL (no longs)"
+            analysis['blockers'].append(msg)
+            analysis['long_blockers'].append(msg)
+        elif use_regime_filter and regime == 'BEAR':
+            msg = f"Regime: BEAR (shorts preferred)"
+            analysis['blockers'].append(msg)
+            analysis['long_blockers'].append(msg)
+        
+        if regime_ok:
+            analysis['long_score'] += 10
+        
+        # RSI Confirmation
+        rsi_ok = True
+        if require_rsi_confirmation:
+            rsi_ok = rsi_rising or (prev_rsi < rsi_oversold and rsi > prev_rsi)
+            if not rsi_ok:
+                msg = f"RSI: {rsi:.0f} not rising/recovering"
+                analysis['blockers'].append(msg)
+                analysis['long_blockers'].append(msg)
+        if rsi_ok:
+            analysis['long_score'] += 10
+        
+        # Volume Confirmation
+        volume_ok = True
+        if require_volume_confirmation:
+            volume_ok = volume_ratio >= min_volume_ratio if not pd.isna(volume_ratio) else True
+            if not volume_ok:
+                msg = f"Volume: {volume_ratio:.2f}x < {min_volume_ratio}x"
+                analysis['blockers'].append(msg)
+                analysis['long_blockers'].append(msg)
+        if volume_ok:
+            analysis['long_score'] += 5
         
         analysis['long_conditions'] = {
             'Vol': {'met': vol_met, 'desc': 'Volatility OK'},
             'ADX': {'met': adx_long_met, 'desc': f'ADX {adx:.1f} > {adx_threshold}'},
             'Kalman': {'met': kalman_long, 'desc': 'Kalman UPTREND'},
             'MACD': {'met': macd_long, 'desc': 'MACD > Signal'},
-            'Hist': {'met': hist_long, 'desc': 'Hist +/Rising'}
+            'Hist': {'met': hist_long, 'desc': 'Hist +/Rising'},
+            'Regime': {'met': regime_ok, 'desc': f'Regime: {regime}'},
+            'RSI': {'met': rsi_ok, 'desc': f'RSI: {rsi:.0f}'},
+            'Volume': {'met': volume_ok, 'desc': f'Vol: {volume_ratio:.2f}x'}
         }
 
         # === SHORT CONDITIONS ===
         
-        if vol_met: analysis['short_score'] += 20
-        if adx_short_met: analysis['short_score'] += 20
+        if vol_met: analysis['short_score'] += 15
+        if adx_short_met: analysis['short_score'] += 15
         
         # Kalman
         kalman_short = kalman_slope < 0
         if kalman_short:
-             analysis['short_score'] += 20
+             analysis['short_score'] += 15
              
         # MACD
         macd_short = macd < signal
         if macd_short:
-            analysis['short_score'] += 20
+            analysis['short_score'] += 15
             
-        # Histogram (Relaxed: Cross OR Falling)
+        # Histogram (Cross OR Falling)
         hist_cross_short = prev_histogram >= 0 and histogram < 0
         hist_falling_short = histogram < prev_histogram and histogram < 0
         hist_short = hist_cross_short or hist_falling_short
         
         if hist_short:
-            analysis['short_score'] += 20
+            analysis['short_score'] += 15
+
+        # REGIME FILTER (CRITICAL - blocks shorts in BEAR)
+        regime_ok_short = True
+        if use_regime_filter and regime == 'BEAR':
+            regime_ok_short = False
+            msg = f"Regime BLOCK: BEAR (no shorts)"
+            analysis['blockers'].append(msg)
+            analysis['short_blockers'].append(msg)
+        elif use_regime_filter and regime == 'BULL':
+            msg = f"Regime: BULL (longs preferred)"
+            analysis['blockers'].append(msg)
+            analysis['short_blockers'].append(msg)
+        
+        if regime_ok_short:
+            analysis['short_score'] += 10
+        
+        # RSI Confirmation
+        rsi_ok_short = True
+        if require_rsi_confirmation:
+            rsi_falling = not rsi_rising
+            rsi_ok_short = rsi_falling or (prev_rsi > rsi_overbought and rsi < prev_rsi)
+            if not rsi_ok_short:
+                msg = f"RSI: {rsi:.0f} not falling/rejecting"
+                analysis['blockers'].append(msg)
+                analysis['short_blockers'].append(msg)
+        if rsi_ok_short:
+            analysis['short_score'] += 10
+        
+        # Volume Confirmation
+        volume_ok_short = True
+        if require_volume_confirmation:
+            volume_ok_short = volume_ratio >= min_volume_ratio if not pd.isna(volume_ratio) else True
+            if not volume_ok_short:
+                msg = f"Volume: {volume_ratio:.2f}x < {min_volume_ratio}x"
+                analysis['blockers'].append(msg)
+                analysis['short_blockers'].append(msg)
+        if volume_ok_short:
+            analysis['short_score'] += 5
 
         analysis['short_conditions'] = {
             'Vol': {'met': vol_met, 'desc': 'Volatility OK'},
             'ADX': {'met': adx_short_met, 'desc': f'ADX {adx:.1f} > {adx_threshold}'},
             'Kalman': {'met': kalman_short, 'desc': 'Kalman DOWNTREND'},
             'MACD': {'met': macd_short, 'desc': 'MACD < Signal'},
-            'Hist': {'met': hist_short, 'desc': 'Hist -/Falling'}
+            'Hist': {'met': hist_short, 'desc': 'Hist -/Falling'},
+            'Regime': {'met': regime_ok_short, 'desc': f'Regime: {regime}'},
+            'RSI': {'met': rsi_ok_short, 'desc': f'RSI: {rsi:.0f}'},
+            'Volume': {'met': volume_ok_short, 'desc': f'Vol: {volume_ratio:.2f}x'}
         }
 
         return analysis
@@ -495,8 +604,14 @@ class DashboardTrader:
                      if elapsed < 30:
                          return 
 
-                long_signal = self.signals.check_long_entry(current_row, prev_row)
-                short_signal = self.signals.check_short_entry(current_row, prev_row)
+                long_signal = self.signals.check_long_entry(current_row, prev_row, symbol)
+                short_signal = self.signals.check_short_entry(current_row, prev_row, symbol)
+
+                # Get analysis to check why signals might be blocked
+                analysis = self.current_data[symbol].get('analysis', {})
+                long_score = analysis.get('long_score', 0)
+                short_score = analysis.get('short_score', 0)
+                blockers = analysis.get('blockers', [])
 
                 if long_signal:
                     self._open_position(
@@ -523,6 +638,19 @@ class DashboardTrader:
                         symbol, 'sell', price, 'short_entry',
                         stop_loss=short_signal.stop_loss
                     )
+                else:
+                    # No signal generated - log blockers if score is high (close to triggering)
+                    # Only log periodically to avoid spam
+                    if (long_score >= 80 or short_score >= 80) and self.iteration % 6 == 0:
+                        direction = "LONG" if long_score > short_score else "SHORT"
+                        score = max(long_score, short_score)
+                        # Use direction-specific blockers
+                        direction_blockers = analysis.get('long_blockers' if direction == 'LONG' else 'short_blockers', [])
+                        blocker_summary = ", ".join(direction_blockers[:3]) if direction_blockers else "Unknown"
+                        self.log_activity(
+                            f"⏸️ [{symbol}] {direction} blocked @ {score:.0f}%: {blocker_summary}", 
+                            Colors.YELLOW
+                        )
 
         except Exception as e:
             err_msg = str(e).lower()

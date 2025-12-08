@@ -1,0 +1,198 @@
+{
+  "DOGE/USD": {
+    "without_convergence": {
+      "total_return": 0.045528939747754626,
+      "sharpe": 5.154642064053886,
+      "win_rate": 0.48,
+      "profit_factor": 1.4231651961438647,
+      "max_dd": -0.029690567456405432,
+      "total_trades": 75,
+      "avg_entry_histogram": -1.5323771354447276e-06,
+      "avg_entry_hist_change": -2.305209282931971e-06
+    },
+    "with_convergence": {
+      "total_return": 0.02906246507598902,
+      "sharpe": 3.9882182948453075,
+      "win_rate": 0.5106382978723404,
+      "profit_factor": 1.4328247539431767,
+      "max_dd": -0.030510644539126282,
+      "total_trades": 47,
+      "avg_entry_histogram": -3.073682865438537e-05,
+      "avg_entry_hist_change": -1.3165405479759393e-05
+    },
+    "improvement": {
+      "return_change_pct": -1.6466474671765607,
+      "sharpe_change": -1.1664237692085782,
+      "win_rate_change_pct": 3.0638297872340403,
+      "trade_count_change": -28
+    }
+  },
+  "BTC/USD": {
+    "without_convergence": {
+      "total_return": 0.05150558573929593,
+      "sharpe": 5.747634701132789,
+      "win_rate": 0.43790849673202614,
+      "profit_factor": 1.4328714852555686,
+      "max_dd": -0.027383940680298847,
+      "total_trades": 153,
+      "avg_entry_histogram": -1.3976167968628948,
+      "avg_entry_hist_change": -0.7688462018280371
+    },
+    "with_convergence": {
+      "total_return": 0.013039781272605905,
+      "sharpe": 1.9893108315825012,
+      "win_rate": 0.449438202247191,
+      "profit_factor": 1.1753462854624595,
+      "max_dd": -0.026333175785500127,
+      "total_trades": 89,
+      "avg_entry_histogram": -10.928553160013617,
+      "avg_entry_hist_change": -4.363492581379258
+    },
+    "improvement": {
+      "return_change_pct": -3.8465804466690026,
+      "sharpe_change": -3.7583238695502876,
+      "win_rate_change_pct": 1.1529705515164856,
+      "trade_count_change": -64
+    }
+  },
+  "ETH/USD": {
+    "without_convergence": {
+      "total_return": 0.04175098717866029,
+      "sharpe": 3.026675407622833,
+      "win_rate": 0.3983050847457627,
+      "profit_factor": 1.2152308537649612,
+      "max_dd": -0.052085961858774815,
+      "total_trades": 118,
+      "avg_entry_histogram": 0.027582381863858467,
+      "avg_entry_hist_change": 0.007472280008454233
+    },
+    "with_convergence": {
+      "total_return": 0.07128059783381963,
+      "sharpe": 6.4131776633797015,
+      "win_rate": 0.5,
+      "profit_factor": 1.9633832727004112,
+      "max_dd": -0.02477277552720497,
+      "total_trades": 60,
+      "avg_entry_histogram": -0.7331641670317509,
+      "avg_entry_hist_change": -0.24594457430030747
+    },
+    "improvement": {
+      "return_change_pct": 2.9529610655159333,
+      "sharpe_change": 3.3865022557568687,
+      "win_rate_change_pct": 10.16949152542373,
+      "trade_count_change": -58
+    }
+  },
+  "SOL/USD": {
+    "without_convergence": {
+      "total_return": 0.00489140714318346,
+      "sharpe": 0.5329643736555014,
+      "win_rate": 0.40441176470588236,
+      "profit_factor": 1.0239727201094533,
+      "max_dd": -0.04543149872548508,
+      "total_trades": 136,
+      "avg_entry_histogram": -0.0053337425491605805,
+      "avg_entry_hist_change": -0.0010839319477318652
+    },
+    "with_convergence": {
+      "total_return": 0.002769191864843451,
+      "sharpe": 0.404102720150171,
+      "win_rate": 0.46153846153846156,
+      "profit_factor": 1.0249869186061864,
+      "max_dd": -0.031001626896879672,
+      "total_trades": 78,
+      "avg_entry_histogram": -0.03097788724004584,
+      "avg_entry_hist_change": -0.00971390670683228
+    },
+    "improvement": {
+      "return_change_pct": -0.21222152783400092,
+      "sharpe_change": -0.1288616535053304,
+      "win_rate_change_pct": 5.7126696832579205,
+      "trade_count_change": -58
+    }
+  },
+  "XOM": {
+    "without_convergence": {
+      "total_return": 0.005584615657965187,
+      "sharpe": 9.548725421296751,
+      "win_rate": 0.625,
+      "profit_factor": 3.2679191037376385,
+      "max_dd": -0.0021607905506739475,
+      "total_trades": 8,
+      "avg_entry_histogram": -0.0048019183178105015,
+      "avg_entry_hist_change": -0.003108936838935142
+    },
+    "with_convergence": {
+      "total_return": -0.003315246211555932,
+      "sharpe": -5.373451473693504,
+      "win_rate": 0.42857142857142855,
+      "profit_factor": 0.4661633970084465,
+      "max_dd": -0.005909923556932275,
+      "total_trades": 7,
+      "avg_entry_histogram": -0.02765305583638111,
+      "avg_entry_hist_change": -0.007648241476686745
+    },
+    "improvement": {
+      "return_change_pct": -0.8899861869521118,
+      "sharpe_change": -14.922176894990255,
+      "win_rate_change_pct": -19.642857142857146,
+      "trade_count_change": -1
+    }
+  },
+  "HD": {
+    "without_convergence": {
+      "total_return": 0.004519476269688603,
+      "sharpe": 2.9565811106392776,
+      "win_rate": 0.5714285714285714,
+      "profit_factor": 1.2676239074826494,
+      "max_dd": -0.008480727220906958,
+      "total_trades": 14,
+      "avg_entry_histogram": -0.009412469244290149,
+      "avg_entry_hist_change": -0.006733120031398134
+    },
+    "with_convergence": {
+      "total_return": 0.006200579608959815,
+      "sharpe": 8.095313363207607,
+      "win_rate": 0.5714285714285714,
+      "profit_factor": 2.234144581304042,
+      "max_dd": -0.00414070416636352,
+      "total_trades": 7,
+      "avg_entry_histogram": -0.09777685117196223,
+      "avg_entry_hist_change": -0.03724759762925313
+    },
+    "improvement": {
+      "return_change_pct": 0.16811033392712124,
+      "sharpe_change": 5.13873225256833,
+      "win_rate_change_pct": 0.0,
+      "trade_count_change": -7
+    }
+  },
+  "MSFT": {
+    "without_convergence": {
+      "total_return": -0.0034639175513325607,
+      "sharpe": -2.169765737203651,
+      "win_rate": 0.4117647058823529,
+      "profit_factor": 0.7959280275399858,
+      "max_dd": -0.013131611028760157,
+      "total_trades": 17,
+      "avg_entry_histogram": -0.0078072894181569555,
+      "avg_entry_hist_change": 0.0008288252156358482
+    },
+    "with_convergence": {
+      "total_return": 0.0026426886974183434,
+      "sharpe": 1.865343622881848,
+      "win_rate": 0.5,
+      "profit_factor": 1.2616825157126914,
+      "max_dd": -0.008349486478144794,
+      "total_trades": 12,
+      "avg_entry_histogram": -0.025513684877231078,
+      "avg_entry_hist_change": -0.015543346560014189
+    },
+    "improvement": {
+      "return_change_pct": 0.6106606248750904,
+      "sharpe_change": 4.0351093600854995,
+      "win_rate_change_pct": 8.823529411764708,
+      "trade_count_change": -5
+    }
+  }
+}
