@@ -1,7 +1,7 @@
 import os
 from datetime import datetime, timedelta
 from alpaca.trading.client import TradingClient
-from alpaca.trading.requests import MarketOrderRequest, GetOrdersRequest
+from alpaca.trading.requests import MarketOrderRequest, LimitOrderRequest, GetOrdersRequest
 from alpaca.trading.enums import OrderSide, TimeInForce, OrderStatus
 from alpaca.data.historical import StockHistoricalDataClient, CryptoHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest, CryptoBarsRequest
@@ -136,6 +136,34 @@ class AlpacaClient:
 
         order = self.trading.submit_order(request)
         logger.info(f"Order submitted: {side} {qty} {symbol} -> {order.id}")
+        return str(order.id)
+
+    def submit_limit_order(
+        self,
+        symbol: str,
+        qty: float,
+        side: str,
+        limit_price: float
+    ) -> str:
+        """Submit limit order. Returns order ID."""
+        # Crypto needs GTC, stocks use DAY
+        is_crypto = '/' in symbol
+        tif = TimeInForce.GTC if is_crypto else TimeInForce.DAY
+
+        # Round qty for stocks, keep fractional for crypto
+        if not is_crypto:
+            qty = int(qty)
+
+        request = LimitOrderRequest(
+            symbol=symbol,
+            qty=qty,
+            side=OrderSide.BUY if side == 'buy' else OrderSide.SELL,
+            time_in_force=tif,
+            limit_price=limit_price
+        )
+
+        order = self.trading.submit_order(request)
+        logger.info(f"Limit order submitted: {side} {qty} {symbol} @ {limit_price:.4f} -> {order.id}")
         return str(order.id)
     
     def close_position(self, symbol: str) -> str | None:

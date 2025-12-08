@@ -49,11 +49,13 @@ cp .env.example .env
 ### Live / Paper Trading (Recommended)
 The primary interface is the live dashboard.
 ```bash
-# Cryptocurrency (24/7)
-./venv/bin/python dashboard_trader.py --symbols BCH/USD UNI/USD DOGE/USD XRP/USD BTC/USD
+# Cryptocurrency (24/7) - Multi-Symbol supported!
+export PYTHONPATH=$PYTHONPATH:.
+python dashboard_trader.py --symbols BTC/USD ETH/USD
 
 # Stocks (Market Hours)
-./venv/bin/python dashboard_trader.py --symbols SPY TSLA NVDA
+export PYTHONPATH=$PYTHONPATH:.
+python dashboard_trader.py --symbols SPY TSLA NVDA
 ```
 
 ### Advanced Tools (`scripts/`)
@@ -74,7 +76,7 @@ python scripts/monte_carlo_sim.py --symbol BTC/USD
 
 ### Legacy Runners
 - `scripts/simple_runner.py`: Old CLI entry point.
-- `scripts/main_vfx.py`: Old VFX runner.
+
 
 ## 📊 Dashboard
 

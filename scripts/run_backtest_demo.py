@@ -61,9 +61,15 @@ if __name__ == "__main__":
     df = generate_synthetic_data(n_bars=1000, base_price=450)
     logger.info(f"Generated {len(df)} bars")
 
-    # Run backtest
-    logger.info("Running backtest...")
-    bt = Backtester(df, config, initial_capital=100000)
+    # Run backtest with realistic spread simulation
+    logger.info("Running backtest with bid/ask spread simulation...")
+    bt = Backtester(
+        df,
+        config,
+        initial_capital=100000,
+        simulate_spread=True,
+        spread_bps=5.0  # 5 basis points = 0.05% typical spread
+    )
     result = bt.run()
 
     # Print results

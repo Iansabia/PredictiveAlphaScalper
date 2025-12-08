@@ -53,3 +53,4 @@ htmlcov/
 *.csv
 *.db
 backtest_results/
+data/

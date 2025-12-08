@@ -39,15 +39,15 @@ strategy:
   min_atr_pct: 0.0008         # 0.08% - minimum volatility for entry
   max_atr_pct: 0.0035         # 0.35% - maximum volatility (avoid whipsaws)
 
-  # ADX (Trend Strength) Settings
-  adx_threshold: 15           # Base ADX threshold (range: 10-25)
+  # ADX (Trend Strength) Settings - TIGHTENED to reduce overtrading
+  adx_threshold: 25           # Base ADX threshold (was 15 - RAISED to require stronger trends)
   dynamic_adx: true           # Enable dynamic ADX based on volatility
-  adx_low_vol_boost: 5        # Increase threshold in low volatility
+  adx_low_vol_boost: 10       # Increase threshold in low volatility (was 5)
 
-  # Profit thresholds
-  min_profit_pct: 0.005       # 0.5% - minimum profit target
-  reversal_exit_profit_pct: 0.004  # 0.4% - require profit before MACD exit
-  min_hold_bars: 5            # Minimum bars before non-SL exit
+  # Profit thresholds (WIDENED to overcome bid/ask spread)
+  min_profit_pct: 0.010       # 1.0% - minimum profit target (was 0.5%)
+  reversal_exit_profit_pct: 0.008  # 0.8% - require profit before MACD exit (was 0.4%)
+  min_hold_bars: 15           # Minimum bars before non-SL exit (was 5 - TRIPLED)
 
   # Regime Filter
   use_regime_filter: true     # Filter trades based on market regime
@@ -90,13 +90,13 @@ risk:
   # ATR Settings
   atr_period: 7               # ATR calculation period (faster for scalping)
   atr_multiplier: 3.0         # Default stop loss = entry +/- (ATR * multiplier)
-  max_candles_open: 15        # Default max bars before time stop
+  max_candles_open: 999999    # NO TIME LIMIT - positions can run as long as needed
 
-  # Position Sizing
-  risk_per_trade: 0.01        # 1% risk per trade
+  # Position Sizing - INCREASED for fewer, larger positions
+  risk_per_trade: 0.02        # 2% risk per trade (was 1% - DOUBLED)
   max_daily_loss: 0.10        # 10% maximum daily loss
-  max_spread_pct: 0.0075      # 0.75% max bid-ask spread
-  max_concurrent_positions: 3 # Maximum simultaneous positions
+  max_spread_pct: 0.0050      # 0.50% max bid-ask spread (was 0.75% - TIGHTENED)
+  max_concurrent_positions: 1 # Maximum simultaneous positions (was 3 - REDUCED)
 
   # Dynamic Position Sizing
   dynamic_sizing: true        # Scale position size with volatility
@@ -116,15 +116,16 @@ risk:
 
 # ------------------------------------------------------------------------------
 # ASYMMETRIC LONG/SHORT SETTINGS
-# Crypto is bullish-biased, so longs get wider stops + longer holds
+# NOTE: Time-based exits REMOVED - positions can run indefinitely
+# Exits are now purely signal-based (stop loss, MACD reversal, momentum fade)
 # ------------------------------------------------------------------------------
 long:
-  atr_multiplier: 4.0         # Wider stops for longs (1.33x default)
-  max_candles: 30             # Hold longs longer (2x default)
+  atr_multiplier: 4.0         # Wider stops for longs
+  max_candles: 999999         # NO TIME LIMIT - let winners run
 
 short:
-  atr_multiplier: 2.5         # Tighter stops for shorts
-  max_candles: 12             # Exit shorts faster
+  atr_multiplier: 3.0         # Wider stops for shorts
+  max_candles: 999999         # NO TIME LIMIT - let winners run
 
 # ------------------------------------------------------------------------------
 # TRADING SETTINGS

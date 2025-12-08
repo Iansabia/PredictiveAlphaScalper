@@ -706,14 +706,11 @@ class SignalGenerator:
                         reason=f"Momentum fade @ {profit_pct*100:.2f}%"
                     )
 
-        # 5. TIME STOP (dynamic based on profit)
-        if candles_held >= effective_max_bars:
-            exit_type = SignalType.EXIT_LONG if position_side == SignalType.LONG else SignalType.EXIT_SHORT
-            extended_note = " (extended)" if effective_max_bars > max_bars else ""
-            return Signal(
-                type=exit_type,
-                price=row['close'],
-                reason=f"Time stop: {candles_held}/{effective_max_bars} bars{extended_note}"
-            )
+        # 5. TIME STOP - REMOVED for long-term trading potential
+        # The algorithm can now hold positions indefinitely if momentum persists
+        # Exits are purely based on:
+        #   - Stop loss hits
+        #   - MACD reversal signals
+        #   - Momentum fade (losing money after 2x min_hold_bars)
 
         return None

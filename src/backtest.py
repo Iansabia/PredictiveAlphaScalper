@@ -19,20 +19,24 @@ class BacktestResult:
     trades: list
 
 class Backtester:
-    """Event-driven backtester."""
-    
+    """Event-driven backtester with realistic bid/ask spread simulation."""
+
     def __init__(
-        self, 
+        self,
         data: pd.DataFrame,
         config: dict,
         initial_capital: float = 100000,
-        commission: float = 0.0
+        commission: float = 0.0,
+        simulate_spread: bool = True,
+        spread_bps: float = 5.0  # 5 basis points = 0.05% typical spread
     ):
         self.data = data
         self.config = config
         self.initial_capital = initial_capital
         self.commission = commission
-        
+        self.simulate_spread = simulate_spread
+        self.spread_bps = spread_bps  # Basis points (1 bps = 0.01%)
+
         self.indicators = IndicatorEngine(config)
         self.signals = SignalGenerator(config)
         self.risk = RiskManager(
@@ -81,12 +85,20 @@ class Backtester:
                         if position:
                             position['stop_loss'] = exit_signal.stop_loss
                     else:
-                        pnl = self._calc_pnl(position_side, entry_price, exit_signal.price, position['qty'])
+                        # Apply spread cost on exit
+                        if position_side == SignalType.LONG:
+                            # Exiting long = selling, receive BID
+                            exit_price = self._apply_spread_cost(exit_signal.price, 'sell')
+                        else:
+                            # Exiting short = buying, pay ASK
+                            exit_price = self._apply_spread_cost(exit_signal.price, 'buy')
+
+                        pnl = self._calc_pnl(position_side, entry_price, exit_price, position['qty'])
                         equity += pnl - self.commission
                         trades.append({
                             'entry_idx': entry_idx, 'exit_idx': i,
                             'side': position_side, 'entry': entry_price,
-                            'exit': exit_signal.price, 'pnl': pnl, 
+                            'exit': exit_price, 'pnl': pnl,
                             'reason': exit_signal.reason, 'bars_held': candles_held
                         })
                         position = None
@@ -100,14 +112,15 @@ class Backtester:
                         equity, signal.price, signal.stop_loss
                     )
                     if qty > 0:
+                        # Apply spread cost: buying pays the ASK
+                        entry_price = self._apply_spread_cost(signal.price, 'buy')
                         position = {'qty': qty, 'stop_loss': signal.stop_loss}
-                        entry_price = signal.price
                         entry_idx = i
                         position_side = SignalType.LONG
                         candles_held = 0
                         equity -= self.commission
                         continue
-                
+
                 # Short entry
                 signal = self.signals.check_short_entry(row, prev_row)
                 if signal:
@@ -115,8 +128,9 @@ class Backtester:
                         equity, signal.price, signal.stop_loss
                     )
                     if qty > 0:
+                        # Apply spread cost: selling receives the BID
+                        entry_price = self._apply_spread_cost(signal.price, 'sell')
                         position = {'qty': qty, 'stop_loss': signal.stop_loss}
-                        entry_price = signal.price
                         entry_idx = i
                         position_side = SignalType.SHORT
                         candles_held = 0
@@ -124,7 +138,13 @@ class Backtester:
         
         # Close any open position at end
         if position is not None:
-            exit_price = df.iloc[-1]['close']
+            close_price = df.iloc[-1]['close']
+            # Apply spread cost on final exit
+            if position_side == SignalType.LONG:
+                exit_price = self._apply_spread_cost(close_price, 'sell')
+            else:
+                exit_price = self._apply_spread_cost(close_price, 'buy')
+
             pnl = self._calc_pnl(position_side, entry_price, exit_price, position['qty'])
             equity += pnl
             trades.append({
@@ -138,6 +158,24 @@ class Backtester:
         
         return self._calc_metrics(equity_curve, trades)
     
+    def _apply_spread_cost(self, price: float, side: str) -> float:
+        """
+        Apply realistic bid/ask spread to entry/exit prices.
+
+        For BUYS (longs opening, shorts closing): pay the ASK (price + spread/2)
+        For SELLS (longs closing, shorts opening): receive the BID (price - spread/2)
+        """
+        if not self.simulate_spread:
+            return price
+
+        spread_pct = self.spread_bps / 10000  # Convert basis points to decimal
+        half_spread = price * spread_pct / 2
+
+        if side == 'buy':
+            return price + half_spread  # Pay ask
+        else:  # sell
+            return price - half_spread  # Receive bid
+
     def _calc_pnl(self, side, entry, exit, qty):
         if side == SignalType.LONG:
             return (exit - entry) * qty

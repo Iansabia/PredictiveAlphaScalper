@@ -48,6 +48,8 @@ from src.trading.alpaca_client import AlpacaClient
 from src.strategy.signals import SignalType, SignalGenerator
 from src.indicators import IndicatorEngine
 from src.strategy.risk import RiskManager
+
+from src.utils.performance_tracker import PerformanceTracker
 from src.utils.logger import setup_logger # Import logger setup
 import pandas as pd
 from loguru import logger # Import logger instance
@@ -55,6 +57,7 @@ from loguru import logger # Import logger instance
 # ANSI color codes
 class Colors:
     RESET = '\033[0m'
+
     BOLD = '\033[1m'
     DIM = '\033[2m'
     BLINK = '\033[5m'
@@ -206,6 +209,18 @@ class DashboardTrader:
         self.inverse_etf_map = self.inverse_etf_config.get('mapping', {})
         # Track which crypto symbol a synthetic short is for: {'BITI': 'BTC/USD'}
         self.synthetic_short_map = {}
+
+        # Initialize Performance Trackers for Autonomous System
+        self.trackers = {}
+        for s in symbols:
+            # Matches autonomous_monitor.py path expectation
+            self.trackers[s] = PerformanceTracker(persist_path=f"data/trades_{s.replace('/', '_')}.json")
+            # Set initial equity
+            try:
+                acct = self.client.get_account()
+                self.trackers[s].set_initial_equity(float(acct['equity']))
+            except:
+                pass
 
         # Components
         self.indicators = IndicatorEngine(config)
@@ -827,6 +842,18 @@ class DashboardTrader:
             self.log_activity(f"{emoji} CLOSED {symbol} | Est PnL: {pnl_pct:+.2f}% ({reason})", color)
             play_sound("Ping" if pnl_pct > 0 else "Basso")
             
+            # Record for Autonomous System
+            if symbol in self.trackers:
+                self.trackers[symbol].record_trade(
+                    symbol=symbol,
+                    side=self.positions[symbol].name.lower(),
+                    entry_price=entry,
+                    exit_price=price,
+                    qty=qty,
+                    bars_held=self.bars_held[symbol],
+                    exit_reason=reason
+                )
+
             self._clear_local_position(symbol)
 
         except Exception as e:
@@ -872,6 +899,18 @@ class DashboardTrader:
             )
             play_sound("Ping" if pnl_pct > 0 else "Basso")
             
+            # Record for Autonomous System
+            if crypto_symbol in self.trackers:
+                self.trackers[crypto_symbol].record_trade(
+                    symbol=crypto_symbol,
+                    side='short',
+                    entry_price=entry,
+                    exit_price=crypto_price,
+                    qty=qty, # Uses ETF qty
+                    bars_held=self.bars_held[crypto_symbol],
+                    exit_reason=reason
+                )
+
             self._clear_local_position(crypto_symbol)
             del self.synthetic_short_map[crypto_symbol]
             
@@ -1069,7 +1108,7 @@ class DashboardTrader:
 
 
 def main():
-    load_dotenv()
+    load_dotenv(override=True)
 
     parser = argparse.ArgumentParser(description="Interactive Dashboard Trader")
     parser.add_argument('--symbols', nargs='+', default=['DOGE/USD', 'LINK/USD'],
