@@ -295,3 +295,5 @@ if __name__ == "__main__":
         print(f"python dashboard_trader.py --symbols {' '.join(top_coins[:10])}")
         print("="*80 + "\n")
 
+
+

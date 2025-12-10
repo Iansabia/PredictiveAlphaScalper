@@ -12,6 +12,10 @@ class SignalType(Enum):
     EXIT_LONG = 2
     EXIT_SHORT = -2
     UPDATE_STOP = 3
+    # For pairs trading
+    LONG_PAIR = 4
+    SHORT_PAIR = 5
+    EXIT_PAIR = 6
 
 
 @dataclass
@@ -22,6 +26,13 @@ class Signal:
     take_profit: float | None = None
     reason: str = ""
     confidence: float = 1.0  # Signal confidence (0-1)
+    
+    # Optional: For single asset trades, though often handled by the executor context
+    symbol: str | None = None
+    
+    # Optional: For pairs trading or other multi-asset strategies
+    symbols: tuple[str, str] | None = None
+    meta: dict | None = None  # For hedge_ratio, spread_z_score, etc.
 
 
 @dataclass

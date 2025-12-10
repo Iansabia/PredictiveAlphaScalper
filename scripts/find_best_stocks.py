@@ -305,3 +305,5 @@ if __name__ == "__main__":
         print(f"python dashboard_trader.py --symbols {' '.join(top_stocks[:10])}")
         print("="*80 + "\n")
 
+
+
