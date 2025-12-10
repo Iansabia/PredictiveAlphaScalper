@@ -1,0 +1,23 @@
+{
+  "symbols": [
+    "SUSHI/USD",
+    "LINK/USD",
+    "BCH/USD",
+    "ETH/USD",
+    "SOL/USD",
+    "BAT/USD",
+    "UNI/USD",
+    "SHIB/USD",
+    "XTZ/USD"
+  ],
+  "generated": "2025-12-10 00:26:40.538126",
+  "timeframe": "1H",
+  "strategy": "swing",
+  "stats": {
+    "total_symbols": 9,
+    "total_trades_30d": 229,
+    "avg_win_rate": 0.5647386231273699,
+    "avg_return": 0.014955206122792799,
+    "total_pnl": 1345.9685510513518
+  }
+}
