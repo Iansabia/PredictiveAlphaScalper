@@ -1,0 +1,31 @@
+{
+  "generated": "2025-12-10 01:13:38.330318",
+  "symbols": [
+    "BAT/USD",
+    "SUSHI/USD",
+    "BCH/USD",
+    "CRV/USD",
+    "LINK/USD",
+    "GRT/USD",
+    "XTZ/USD"
+  ],
+  "params": {
+    "target_pct": 0.03,
+    "stop_pct": -0.018,
+    "rsi_oversold": 28,
+    "min_confirmations": 3,
+    "min_confidence": 0.75,
+    "breakout_threshold": 0.015,
+    "position_size_pct": 0.25,
+    "trailing_activation": 0.015,
+    "trailing_pct": 0.008,
+    "max_hold_hours": 48,
+    "cooldown_hours": 3
+  },
+  "expected_performance": {
+    "probability_of_profit": 0.9488,
+    "expected_profit_90d": 1741.6164478002015,
+    "worst_5pct": -13.528028227011843,
+    "win_rate": 0.5739644970414202
+  }
+}
