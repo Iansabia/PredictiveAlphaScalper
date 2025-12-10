@@ -1,0 +1,31 @@
+{
+  "symbols": [
+    "AVGO",
+    "NOW",
+    "MPWR",
+    "ASML",
+    "INTC",
+    "GOOGL",
+    "DE",
+    "NET",
+    "CRM",
+    "TXN",
+    "BMY",
+    "TSLA",
+    "GOOG",
+    "AMAT",
+    "PYPL",
+    "COIN",
+    "CMG",
+    "SNOW"
+  ],
+  "generated": "2025-12-09 19:39:16.958519",
+  "stats": {
+    "total_symbols": 18,
+    "total_trades_30d": 204,
+    "avg_win_rate": 0.6056379783882364,
+    "avg_return": 0.014968337487499959,
+    "total_pnl": 2694.3007477499923,
+    "expected_daily_trades": 6.800000000000001
+  }
+}

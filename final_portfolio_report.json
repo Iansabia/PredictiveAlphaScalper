@@ -1,0 +1,43 @@
+{
+  "timestamp": "2025-12-09 19:42:53.715240",
+  "symbols": [
+    "AVGO",
+    "NOW",
+    "MPWR",
+    "ASML",
+    "INTC",
+    "GOOGL",
+    "DE",
+    "NET",
+    "CRM",
+    "TXN",
+    "BMY",
+    "TSLA",
+    "GOOG",
+    "AMAT",
+    "PYPL",
+    "COIN",
+    "CMG",
+    "SNOW"
+  ],
+  "portfolio_stats": {
+    "total_symbols": 18,
+    "total_trades_30d": 204,
+    "trades_per_day": 6.8,
+    "combined_win_rate": 0.5980392156862745,
+    "total_pnl": 2694.300747749997,
+    "avg_return_per_symbol": 0.014968337487499959
+  },
+  "monte_carlo": {
+    "n_simulations": 10000,
+    "mean_return": 0.03250729089474872,
+    "median_return": 0.0325516834513049,
+    "std_dev": 0.008612073186243869,
+    "p_positive": 0.9999,
+    "p5": 0.01849740426241985,
+    "p95": 0.04659617688486577,
+    "sharpe": 3.7746185142356743
+  },
+  "grade": "A",
+  "verdict": "VERY GOOD - Statistically profitable"
+}
