@@ -95,6 +95,7 @@ VOLUME_SPIKE_THRESH = 1.3    # 1.3x average volume (easier to trigger)
 TARGET_PROFIT_PCT = 0.171    # 17.1% profit target (ML-optimized)
 STOP_LOSS_PCT = 0.095        # 9.5% stop loss (ML-optimized)
 MAX_HOLD_MINUTES = 19        # 19 minutes max hold (20.5 trades/day)
+MIN_HOLD_SECONDS = 60        # Minimum 60 seconds before exit (prevent instant exits)
 TRAILING_STOP_ACTIVATION = 0.141  # Activate trailing at 14.1% (ML-optimized)
 TRAILING_STOP_DISTANCE = 0.087    # Trail 8.7% below peak (ML-optimized)
 
@@ -503,6 +504,17 @@ class AsyncOptionsScalper:
                     signal.underlying, qty, contract.mid_price,
                     contract.mid_price, f"{direction_str}"
                 )
+
+                # Enhanced logging
+                logger.info(
+                    f"OPENED POSITION: {signal.underlying} {direction_str} | "
+                    f"Contract: {contract.symbol} | "
+                    f"Entry: ${contract.mid_price:.2f} | "
+                    f"Qty: {qty} | "
+                    f"Target: +{TARGET_PROFIT_PCT:.1%} | "
+                    f"Stop: -{STOP_LOSS_PCT:.1%}"
+                )
+
                 self.dashboard.log(
                     f"OPEN {signal.underlying} {direction_str} ${contract.strike} | "
                     f"Mom={signal.momentum:.2%}"
@@ -516,24 +528,61 @@ class AsyncOptionsScalper:
     # POSITION MANAGEMENT
     # ========================================================================
 
+    async def _get_real_option_price(self, contract_symbol: str) -> Optional[float]:
+        """
+        Fetch REAL option price from Alpaca positions.
+        This prevents estimation errors and uses actual market data.
+        """
+        try:
+            loop = asyncio.get_event_loop()
+            # Get actual position from Alpaca
+            position = await loop.run_in_executor(
+                None,
+                self.trading_client.get_open_position,
+                contract_symbol
+            )
+            if position:
+                # Use current market value per contract
+                current_price = float(position.current_price)
+                return current_price
+        except Exception as e:
+            logger.debug(f"Could not fetch option price for {contract_symbol}: {e}")
+            return None
+
+        return None
+
     async def _manage_position(self, underlying: str, underlying_price: float):
         """
         Manage open option position with:
-        - Profit target
-        - Stop loss
+        - REAL option prices (not estimates!)
+        - Profit target (17.1%)
+        - Stop loss (9.5%)
         - Trailing stop
         - Time-based exit
+        - Minimum hold time (60 seconds)
         """
         pos = self.positions[underlying]
 
-        # Update underlying delta exposure estimate
-        # (In a real system, we'd fetch live option prices)
-        price_change_pct = (underlying_price - pos.underlying_entry) / pos.underlying_entry
-        estimated_option_move = price_change_pct * abs(pos.contract.delta)
+        # CRITICAL: Enforce minimum hold time to prevent instant exits
+        time_held = (datetime.now() - pos.entry_time).total_seconds()
+        if time_held < MIN_HOLD_SECONDS:
+            # Too soon - don't check exit conditions yet
+            return
 
-        # Estimate current option price
-        estimated_price = pos.entry_price * (1 + estimated_option_move)
-        pos.current_price = max(0.01, estimated_price)
+        # Fetch REAL option price from Alpaca (not estimated!)
+        real_price = await self._get_real_option_price(pos.contract.symbol)
+
+        if real_price is None:
+            # Position might not be filled yet, use fallback estimation
+            # But make it MORE conservative to avoid false triggers
+            price_change_pct = (underlying_price - pos.underlying_entry) / pos.underlying_entry
+            # Reduce delta sensitivity by 50% to be more conservative
+            estimated_option_move = price_change_pct * abs(pos.contract.delta) * 0.5
+            pos.current_price = pos.entry_price * (1 + estimated_option_move)
+            pos.current_price = max(0.01, pos.current_price)
+        else:
+            # Use REAL price from market
+            pos.current_price = real_price
 
         # Update highest for trailing
         if pos.current_price > pos.highest_price:
@@ -549,24 +598,27 @@ class AsyncOptionsScalper:
 
         exit_reason = None
 
-        # HFT EXIT LOGIC - AGGRESSIVE PROFIT TAKING & TIGHT STOPS
+        # ML-OPTIMIZED EXIT LOGIC (based on 162K simulations)
 
-        # 1. INSTANT STOP LOSS - Cut losses IMMEDIATELY
+        # 1. STOP LOSS - 9.5% (ML-optimized)
         if pnl_pct <= -STOP_LOSS_PCT:
             exit_reason = f"SL {pnl_pct:.0%}"
+            logger.info(f"Stop loss triggered for {underlying}: {pnl_pct:.1%}")
 
-        # 2. TAKE PROFIT - Lock in gains quickly
+        # 2. TAKE PROFIT - 17.1% (ML-optimized)
         elif pnl_pct >= TARGET_PROFIT_PCT:
             exit_reason = f"TP +{pnl_pct:.0%}"
+            logger.info(f"Take profit triggered for {underlying}: {pnl_pct:.1%}")
 
-        # 3. TRAILING STOP - Protect profits aggressively
+        # 3. TRAILING STOP - Activate at 14.1%, trail 8.7% (ML-optimized)
         elif pnl_pct >= TRAILING_STOP_ACTIVATION:
             drawdown = (pos.highest_price - pos.current_price) / pos.highest_price
             if drawdown >= TRAILING_STOP_DISTANCE:
                 exit_reason = f"TRAIL +{pnl_pct:.0%}"
+                logger.info(f"Trailing stop triggered for {underlying}: peak={pos.highest_price:.2f}, current={pos.current_price:.2f}")
 
-        # 4. RAPID TIME EXIT - Don't hold losers
-        elif (datetime.now() - pos.entry_time).total_seconds() > MAX_HOLD_MINUTES * 60:
+        # 4. TIME EXIT - 19 minutes max (ML-optimized for 20.5 trades/day)
+        elif time_held > MAX_HOLD_MINUTES * 60:
             # If still negative after max hold, cut it
             if pnl_pct < 0:
                 exit_reason = f"TIMEOUT {pnl_pct:.0%}"
@@ -587,7 +639,23 @@ class AsyncOptionsScalper:
         if not pos:
             return
 
+        # Calculate hold time
+        hold_time = (datetime.now() - pos.entry_time).total_seconds()
+        hold_minutes = hold_time / 60
+
         try:
+            # Enhanced logging BEFORE close attempt
+            pnl_pct = (pos.current_price - pos.entry_price) / pos.entry_price
+            logger.info(
+                f"CLOSING POSITION: {underlying} | "
+                f"Contract: {pos.contract.symbol} | "
+                f"Entry: ${pos.entry_price:.2f} | "
+                f"Exit: ${pos.current_price:.2f} | "
+                f"P&L: ${pos.pnl:.2f} ({pnl_pct:+.1%}) | "
+                f"Hold: {hold_minutes:.1f}min | "
+                f"Reason: {reason}"
+            )
+
             await self.executor.close_position(pos.contract.symbol)
 
             # Track P&L for performance analytics
