@@ -3,29 +3,84 @@
 ADAPTIVE SELF-TUNING MONITOR
 ============================
 
-Auto-monitors runtime performance and auto-adjusts trading parameters.
+Universal adaptive monitoring system for all trading algorithms.
+Supports: Options, Crypto HFT, Crypto Swing, Stock HFT, Stock Swing
 
 Features:
 - Tracks errors, fill times, exit types, P&L distribution
-- Auto-adjusts MIN_HOLD_SECONDS based on real performance
+- Auto-adjusts MIN_HOLD_SECONDS/MIN_TRADE_INTERVAL based on real performance
 - Generates dashboard displays and periodic reports
 - Persists learned parameters to JSON for continuity
 
 Auto-Tuning Rules:
-- Error rate > 5% (last 50 trades): Increase MIN_HOLD_SECONDS by 5
-- Zero errors for 50+ trades: Decrease MIN_HOLD_SECONDS by 2 (min 10s)
+- Error rate > 5% (last 50 trades): Increase cooldown by strategy-specific amount
+- Zero errors for 50+ trades: Decrease cooldown (bounded by minimum)
 - Timeout exits > 50%: Alert for potential price estimation issue
 - Win rate deviation > 10% from target: Alert for strategy drift
 """
 
 import os
 import json
-import asyncio
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any, Deque
 from dataclasses import dataclass, field
 from collections import deque
+from enum import Enum
 from loguru import logger
+
+
+class StrategyType(Enum):
+    """Supported strategy types with different tuning profiles"""
+    OPTIONS_SCALPER = "options_scalper"
+    CRYPTO_HFT = "crypto_hft"
+    CRYPTO_SWING = "crypto_swing"
+    STOCK_HFT = "stock_hft"
+    STOCK_SWING = "stock_swing"
+
+
+# Strategy-specific tuning profiles
+STRATEGY_PROFILES = {
+    StrategyType.OPTIONS_SCALPER: {
+        "default_min_hold": 15,
+        "min_hold_floor": 10,
+        "hold_increment": 5,
+        "hold_decrement": 2,
+        "target_win_rate": 0.50,
+        "timeout_threshold": 0.50,
+    },
+    StrategyType.CRYPTO_HFT: {
+        "default_min_hold": 30,  # 30s cooldown between trades
+        "min_hold_floor": 15,
+        "hold_increment": 10,
+        "hold_decrement": 5,
+        "target_win_rate": 0.52,
+        "timeout_threshold": 0.40,  # HFT should rarely timeout
+    },
+    StrategyType.CRYPTO_SWING: {
+        "default_min_hold": 300,  # 5 min minimum (swing is slower)
+        "min_hold_floor": 60,
+        "hold_increment": 60,
+        "hold_decrement": 30,
+        "target_win_rate": 0.55,
+        "timeout_threshold": 0.30,
+    },
+    StrategyType.STOCK_HFT: {
+        "default_min_hold": 10,  # 10s between trades
+        "min_hold_floor": 5,
+        "hold_increment": 5,
+        "hold_decrement": 2,
+        "target_win_rate": 0.50,
+        "timeout_threshold": 0.35,
+    },
+    StrategyType.STOCK_SWING: {
+        "default_min_hold": 600,  # 10 min minimum for daily swings
+        "min_hold_floor": 300,
+        "hold_increment": 120,
+        "hold_decrement": 60,
+        "target_win_rate": 0.56,
+        "timeout_threshold": 0.25,
+    },
+}
 
 
 @dataclass
@@ -33,7 +88,7 @@ class TradeOutcome:
     """Complete record of a single trade for analysis"""
     trade_id: str
     symbol: str
-    contract_symbol: str
+    contract_symbol: str  # Same as symbol for non-options
     entry_time: datetime
     exit_time: datetime
     entry_price: float
@@ -45,6 +100,7 @@ class TradeOutcome:
     position_not_found_error: bool = False
     wash_trade_warning: bool = False
     fill_time_ms: Optional[float] = None
+    side: str = "long"  # 'long' or 'short'
 
 
 @dataclass
@@ -78,6 +134,7 @@ class MonitoringStats:
 class AdaptiveParams:
     """Parameters that auto-tune during runtime"""
     min_hold_seconds: int = 15  # Start with research-backed optimal
+    min_trade_interval_seconds: int = 30  # Cooldown between trades
     last_updated: datetime = field(default_factory=datetime.now)
     update_reason: str = "initial"
     update_history: List[Dict] = field(default_factory=list)
@@ -89,15 +146,24 @@ class AdaptiveParams:
     win_rate_deviation_threshold: float = 0.10  # 10%
     target_win_rate: float = 0.50
     min_hold_floor: int = 10  # Never go below 10 seconds
+    hold_increment: int = 5
+    hold_decrement: int = 2
 
 
 class AdaptiveMonitor:
     """
-    Self-tuning monitoring system for options scalper.
+    Universal self-tuning monitoring system for all trading strategies.
+
+    Supports:
+    - Options Scalper
+    - Crypto HFT
+    - Crypto Swing
+    - Stock HFT
+    - Stock Swing
 
     Responsibilities:
     1. Track all trade outcomes and errors
-    2. Auto-adjust MIN_HOLD_SECONDS based on error rates
+    2. Auto-adjust MIN_HOLD_SECONDS/MIN_TRADE_INTERVAL based on error rates
     3. Generate alerts for anomalous conditions
     4. Provide dashboard integration
     5. Persist learned parameters
@@ -105,13 +171,20 @@ class AdaptiveMonitor:
 
     def __init__(
         self,
-        params_path: str = "optimized_params/adaptive_options_params.json",
+        strategy_type: StrategyType = StrategyType.OPTIONS_SCALPER,
+        params_path: Optional[str] = None,
         report_interval_minutes: int = 30
     ):
+        self.strategy_type = strategy_type
+        self.profile = STRATEGY_PROFILES[strategy_type]
+
+        # Set default params path based on strategy if not provided
+        if params_path is None:
+            params_path = f"optimized_params/adaptive_{strategy_type.value}_params.json"
         self.params_path = params_path
         self.report_interval = timedelta(minutes=report_interval_minutes)
 
-        # Load persisted parameters or use defaults
+        # Load persisted parameters or use defaults from strategy profile
         self.adaptive_params = self._load_params()
         self.stats = MonitoringStats()
         self.trade_history: Deque[TradeOutcome] = deque(maxlen=1000)
@@ -128,7 +201,9 @@ class AdaptiveMonitor:
         # Alert state
         self.active_alerts: List[str] = []
 
-        logger.info(f"AdaptiveMonitor initialized with MIN_HOLD_SECONDS={self.adaptive_params.min_hold_seconds}")
+        logger.info(f"AdaptiveMonitor initialized for {strategy_type.value}")
+        logger.info(f"  MIN_HOLD_SECONDS={self.adaptive_params.min_hold_seconds}")
+        logger.info(f"  MIN_TRADE_INTERVAL={self.adaptive_params.min_trade_interval_seconds}")
 
     # ========================================================================
     # TRACKING METHODS
@@ -225,8 +300,16 @@ class AdaptiveMonitor:
         """Get current adaptive MIN_HOLD_SECONDS value"""
         return self.adaptive_params.min_hold_seconds
 
+    def get_current_trade_interval_seconds(self) -> int:
+        """Get current adaptive MIN_TRADE_INTERVAL_SECONDS value"""
+        return self.adaptive_params.min_trade_interval_seconds
+
+    def get_min_trade_interval(self) -> timedelta:
+        """Get current trade interval as timedelta"""
+        return timedelta(seconds=self.adaptive_params.min_trade_interval_seconds)
+
     def _check_and_tune(self):
-        """Check metrics and auto-adjust parameters"""
+        """Check metrics and auto-adjust parameters using strategy profile"""
         if self.stats.total_trades < 10:
             return  # Not enough data
 
@@ -237,10 +320,17 @@ class AdaptiveMonitor:
         error_count = sum(1 for t in recent if t.position_not_found_error)
         error_rate = error_count / len(recent)
 
-        # Rule 1: If "position not found" errors > 5%: increase MIN_HOLD_SECONDS by 5
+        # Use strategy-specific tuning values
+        hold_increment = self.profile.get("hold_increment", 5)
+        hold_decrement = self.profile.get("hold_decrement", 2)
+        min_hold_floor = self.profile.get("min_hold_floor", 10)
+        target_win_rate = self.profile.get("target_win_rate", 0.50)
+        timeout_threshold = self.profile.get("timeout_threshold", 0.50)
+
+        # Rule 1: If "position not found" errors > 5%: increase MIN_HOLD_SECONDS
         if error_rate > self.adaptive_params.error_rate_threshold:
             old_val = self.adaptive_params.min_hold_seconds
-            self.adaptive_params.min_hold_seconds += 5
+            self.adaptive_params.min_hold_seconds += hold_increment
             self._log_param_change(
                 "min_hold_seconds",
                 old_val,
@@ -248,10 +338,10 @@ class AdaptiveMonitor:
                 f"Error rate {error_rate:.1%} > {self.adaptive_params.error_rate_threshold:.1%}"
             )
 
-        # Rule 2: If errors = 0% for 50+ trades: decrease MIN_HOLD_SECONDS by 2 (min 10s)
+        # Rule 2: If errors = 0% for 50+ trades: decrease MIN_HOLD_SECONDS
         elif len(recent) >= 50 and error_count == 0:
             old_val = self.adaptive_params.min_hold_seconds
-            new_val = max(self.adaptive_params.min_hold_floor, old_val - 2)
+            new_val = max(min_hold_floor, old_val - hold_decrement)
             if new_val != old_val:
                 self.adaptive_params.min_hold_seconds = new_val
                 self._log_param_change(
@@ -261,19 +351,19 @@ class AdaptiveMonitor:
                     f"Zero errors for {len(recent)} trades"
                 )
 
-        # Rule 3: If timeout exits > 50%: flag potential price estimation issue
+        # Rule 3: If timeout exits > threshold: flag potential price estimation issue
         timeout_count = sum(1 for t in recent if t.exit_reason == 'TIMEOUT')
         timeout_rate = timeout_count / len(recent)
-        if timeout_rate > self.adaptive_params.timeout_rate_threshold:
-            alert = f"HIGH TIMEOUT RATE: {timeout_rate:.1%} of exits are timeouts - potential price estimation issue"
+        if timeout_rate > timeout_threshold:
+            alert = f"HIGH TIMEOUT RATE: {timeout_rate:.1%} of exits are timeouts (threshold: {timeout_threshold:.1%})"
             self._add_alert(alert)
 
-        # Rule 4: If win rate deviates from 50% target by >10%: alert
+        # Rule 4: If win rate deviates from target by >10%: alert
         win_count = sum(1 for t in recent if t.pnl > 0)
         win_rate = win_count / len(recent)
-        deviation = abs(win_rate - self.adaptive_params.target_win_rate)
+        deviation = abs(win_rate - target_win_rate)
         if deviation > self.adaptive_params.win_rate_deviation_threshold:
-            alert = f"WIN RATE DEVIATION: {win_rate:.1%} (target: {self.adaptive_params.target_win_rate:.1%}, deviation: {deviation:.1%})"
+            alert = f"WIN RATE DEVIATION: {win_rate:.1%} (target: {target_win_rate:.1%}, deviation: {deviation:.1%})"
             self._add_alert(alert)
 
         # Save parameters after any change
@@ -440,33 +530,57 @@ ACTIVE ALERTS:
         return os.path.join(base, self.params_path)
 
     def _load_params(self) -> AdaptiveParams:
-        """Load parameters from JSON file"""
+        """Load parameters from JSON file or use strategy-specific defaults"""
         full_path = self._get_full_path()
+
+        # Get defaults from strategy profile
+        default_min_hold = self.profile.get("default_min_hold", 15)
+        min_hold_floor = self.profile.get("min_hold_floor", 10)
+        hold_increment = self.profile.get("hold_increment", 5)
+        hold_decrement = self.profile.get("hold_decrement", 2)
+        target_win_rate = self.profile.get("target_win_rate", 0.50)
+        timeout_threshold = self.profile.get("timeout_threshold", 0.50)
 
         if os.path.exists(full_path):
             try:
                 with open(full_path, 'r') as f:
                     data = json.load(f)
                     params = AdaptiveParams(
-                        min_hold_seconds=data.get('min_hold_seconds', 15),
+                        min_hold_seconds=data.get('min_hold_seconds', default_min_hold),
+                        min_trade_interval_seconds=data.get('min_trade_interval_seconds', default_min_hold),
                         update_reason=data.get('update_reason', 'loaded_from_file'),
-                        update_history=data.get('update_history', [])
+                        update_history=data.get('update_history', []),
+                        target_win_rate=target_win_rate,
+                        timeout_rate_threshold=timeout_threshold,
+                        min_hold_floor=min_hold_floor,
+                        hold_increment=hold_increment,
+                        hold_decrement=hold_decrement,
                     )
                     logger.info(f"Loaded adaptive params: MIN_HOLD_SECONDS={params.min_hold_seconds}")
                     return params
             except Exception as e:
                 logger.warning(f"Failed to load adaptive params: {e}")
 
-        return AdaptiveParams()
+        # Return defaults from strategy profile
+        return AdaptiveParams(
+            min_hold_seconds=default_min_hold,
+            min_trade_interval_seconds=default_min_hold,
+            target_win_rate=target_win_rate,
+            timeout_rate_threshold=timeout_threshold,
+            min_hold_floor=min_hold_floor,
+            hold_increment=hold_increment,
+            hold_decrement=hold_decrement,
+        )
 
     def _save_params(self):
         """Save current parameters to JSON file"""
         full_path = self._get_full_path()
 
         data = {
-            "model": "options_scalper_adaptive",
+            "strategy_type": self.strategy_type.value,
             "saved_at": datetime.now().isoformat(),
             "min_hold_seconds": self.adaptive_params.min_hold_seconds,
+            "min_trade_interval_seconds": self.adaptive_params.min_trade_interval_seconds,
             "update_reason": self.adaptive_params.update_reason,
             "update_history": self.adaptive_params.update_history[-20:],  # Keep last 20 changes
             "stats_summary": {

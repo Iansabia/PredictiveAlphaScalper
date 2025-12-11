@@ -36,6 +36,7 @@ from loguru import logger
 from dotenv import load_dotenv
 
 from src.alpha_trader.ui import TerminalDashboard
+from src.alpha_trader.adaptive_monitor import AdaptiveMonitor, StrategyType, TradeOutcome
 from src.config.universe import CRYPTO
 
 import pandas as pd
@@ -194,6 +195,12 @@ class LiveCryptoSwingTrader:
         self.positions: Dict[str, Position] = {}
         self.cooldowns: Dict[str, datetime] = {}
         self.is_running = True
+
+        # Adaptive Monitor for self-tuning
+        self.monitor = AdaptiveMonitor(
+            strategy_type=StrategyType.CRYPTO_SWING,
+            report_interval_minutes=30
+        )
 
         # Cache for MTF data
         self.mtf_cache: Dict[str, MultiTimeframeData] = {}
@@ -440,6 +447,9 @@ class LiveCryptoSwingTrader:
         # Use raw symbol for API (BTCUSD not BTC/USD)
         api_symbol = signal.symbol.replace("/", "")
 
+        # Track order submission for fill time
+        self.monitor.record_order_submitted(signal.symbol)
+
         try:
             req = MarketOrderRequest(
                 symbol=api_symbol,
@@ -448,6 +458,9 @@ class LiveCryptoSwingTrader:
                 time_in_force=TimeInForce.GTC
             )
             self.trading_client.submit_order(req)
+
+            # Record position opened
+            self.monitor.record_position_opened(signal.symbol)
 
             self.positions[signal.symbol] = Position(
                 symbol=signal.symbol,
@@ -523,12 +536,41 @@ class LiveCryptoSwingTrader:
         if not pos:
             return
 
+        # Calculate P&L and hold time
+        pnl = pos.pnl
+        pnl_pct = (pos.current_price - pos.entry_price) / pos.entry_price if pos.entry_price > 0 else 0
+        hold_time = (datetime.now() - pos.entry_time).total_seconds()
+
+        # Extract exit type from reason string
+        exit_type = 'TIMEOUT'
+        if reason.startswith('TP'):
+            exit_type = 'TP'
+        elif reason.startswith('SL'):
+            exit_type = 'SL'
+        elif reason.startswith('TRAIL'):
+            exit_type = 'TRAIL'
+
         api_symbol = pos.api_symbol or symbol.replace("/", "")
+
+        # Record trade outcome for adaptive monitoring
+        outcome = TradeOutcome(
+            trade_id=f"{symbol}_{pos.entry_time.timestamp()}",
+            symbol=symbol,
+            contract_symbol=symbol,
+            entry_time=pos.entry_time,
+            exit_time=datetime.now(),
+            entry_price=pos.entry_price,
+            exit_price=pos.current_price,
+            pnl=pnl,
+            pnl_pct=pnl_pct,
+            exit_reason=exit_type,
+            hold_time_seconds=hold_time,
+            side=pos.side
+        )
+        self.monitor.record_trade_outcome(outcome)
 
         try:
             self.trading_client.close_position(api_symbol)
-
-            pnl = pos.pnl
             logger.info(f"Closed {symbol} | {reason} | P&L: ${pnl:.2f}")
 
         except Exception as e:
@@ -671,6 +713,8 @@ def main():
         trader.run()
     except KeyboardInterrupt:
         trader.is_running = False
+        trader.monitor.force_save()
+        logger.info("Graceful shutdown - adaptive params saved")
 
 
 if __name__ == "__main__":

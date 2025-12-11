@@ -39,6 +39,7 @@ import alpha_core
 from src.alpha_trader.execution import AsyncExecutor
 from src.alpha_trader.stream import DataStream
 from src.alpha_trader.ui import TerminalDashboard
+from src.alpha_trader.adaptive_monitor import AdaptiveMonitor, StrategyType, TradeOutcome
 from src.config.universe import CRYPTO
 
 from alpaca.trading.enums import OrderSide, TimeInForce
@@ -191,6 +192,12 @@ class AsyncCryptoHFT:
         self.last_trade_time: Dict[str, datetime] = {}
         self.min_trade_interval = timedelta(seconds=30)
 
+        # Adaptive Monitor for self-tuning
+        self.monitor = AdaptiveMonitor(
+            strategy_type=StrategyType.CRYPTO_HFT,
+            report_interval_minutes=30
+        )
+
         self.is_running = True
 
     # ========================================================================
@@ -290,9 +297,9 @@ class AsyncCryptoHFT:
         if signal == -1:
             return
 
-        # 3. COOLDOWN CHECK - Prevent overtrading
+        # 3. COOLDOWN CHECK - Prevent overtrading (uses adaptive monitor)
         if symbol in self.last_trade_time:
-            if datetime.now() - self.last_trade_time[symbol] < self.min_trade_interval:
+            if datetime.now() - self.last_trade_time[symbol] < self.monitor.get_min_trade_interval():
                 return
 
         # 4. SPREAD CHECK - Don't trade in wide spreads
@@ -358,10 +365,16 @@ class AsyncCryptoHFT:
     async def _enter_position(self, symbol: str, side: OrderSide, qty: float, state: MarketState):
         """Execute entry order with proper tracking."""
         trigger_time = datetime.now()
+
+        # Track order submission for fill time measurement
+        self.monitor.record_order_submitted(symbol)
+
         req = MarketOrderRequest(symbol=symbol, qty=qty, side=side, time_in_force=TimeInForce.GTC)
         order = await self.executor.submit_order(req, trigger_time=trigger_time)
 
         if order:
+            # Record position opened for fill time
+            fill_time = self.monitor.record_position_opened(symbol)
             is_buy = (side == OrderSide.BUY) or (str(side).lower() == 'buy')
             new_pos = Position(
                 symbol=symbol,
@@ -435,7 +448,39 @@ class AsyncCryptoHFT:
         if not pos:
             return
 
+        # Calculate P&L and hold time
+        pnl = pos.unrealized_pnl
+        pnl_pct = (pos.current_price - pos.entry_price) / pos.entry_price if pos.entry_price > 0 else 0
+        hold_time = (datetime.now() - pos.entry_time).total_seconds()
+
+        # Extract exit type from reason string
+        exit_type = 'TIMEOUT'
+        if reason.startswith('TP'):
+            exit_type = 'TP'
+        elif reason.startswith('SL'):
+            exit_type = 'SL'
+        elif reason.startswith('TRAIL'):
+            exit_type = 'TRAIL'
+
         api_symbol = pos.api_symbol or symbol.replace("/", "")
+
+        # Record trade outcome for adaptive monitoring
+        outcome = TradeOutcome(
+            trade_id=f"{symbol}_{pos.entry_time.timestamp()}",
+            symbol=symbol,
+            contract_symbol=symbol,
+            entry_time=pos.entry_time,
+            exit_time=datetime.now(),
+            entry_price=pos.entry_price,
+            exit_price=pos.current_price,
+            pnl=pnl,
+            pnl_pct=pnl_pct,
+            exit_reason=exit_type,
+            hold_time_seconds=hold_time,
+            side=pos.side
+        )
+        self.monitor.record_trade_outcome(outcome)
+
         await self.executor.close_position(api_symbol)
 
         del self.positions[symbol]
@@ -676,6 +721,8 @@ def main():
         asyncio.run(trader.run())
     except KeyboardInterrupt:
         trader.is_running = False
+        trader.monitor.force_save()
+        logger.info("Graceful shutdown - adaptive params saved")
 
 
 if __name__ == "__main__":
