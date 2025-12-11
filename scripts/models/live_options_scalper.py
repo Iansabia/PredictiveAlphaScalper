@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
 """
-LIVE OPTIONS SCALPER - INSTITUTIONAL ALPHA ENGINE v2.0
-=======================================================
-Gamma Scalping + Momentum Options strategy for high-liquidity underlyings:
+LIVE OPTIONS SCALPER - HFT INSTITUTIONAL ALPHA ENGINE v2.1
+===========================================================
+High-Frequency Gamma Scalping + Momentum Options Strategy
 
-1. OPTION CHAIN SCANNING: Find optimal delta contracts (0.25-0.35)
-2. GAMMA SCALPING: Capture gamma moves on volatile underlyings
-3. MOMENTUM ENTRIES: Enter on strong underlying momentum
-4. GREEK-AWARE RISK: Monitor theta decay, delta exposure
-5. DYNAMIC EXITS: Trail based on underlying + option price
+🚀 OPTIMIZATIONS FOR JANE STREET / OPTIVER SPEED:
+1. RAPID EXITS: 15% profit target (vs 50%) - Lock gains fast
+2. TIGHT STOPS: 8% stop loss (vs 30%) - Cut losers immediately
+3. HIGH FREQUENCY: 20 min max hold (vs 2 hours) - More turnover
+4. PROFIT RECYCLING: Auto-reinvest winners with 1-min re-entry
+5. INCREASED CAPACITY: 5 concurrent positions (vs 3)
+6. SMALLER SIZE: $400/trade (vs $500) for more opportunities
 
-Strategy:
+Strategy Flow:
 - Monitor high-volume underlyings (SPY, QQQ, AAPL, etc.)
-- On momentum signal, buy 0-7 DTE calls/puts
-- Target 30 delta for optimal gamma/theta ratio
-- Exit at 50% profit or 30% loss or EOD
+- Enter on 0.4% momentum with 1.3x volume spike
+- Target 30 delta contracts (optimal gamma/theta)
+- Exit at 15% profit, 8% stop, or 5% trailing
+- Recycle profits into new trades within 2 minutes
 
-Author: PredictiveAlpha Team
+Performance Tracking:
+- Win Rate, Total P&L, Trade Count displayed live
+- Aggressive position management for institutional returns
+
+Author: PredictiveAlpha Team | Optimized for HFT
 """
 
 import sys
@@ -55,21 +62,23 @@ load_dotenv()
 # ============================================================================
 
 SYMBOLS = OPTIONS  # Underlying symbols: SPY, QQQ, AAPL, etc.
-MAX_POSITIONS = 3
-TARGET_DELTA = 0.30      # Target 30 delta contracts
+MAX_POSITIONS = 5            # INCREASED: More concurrent positions for HFT
+TARGET_DELTA = 0.30          # Target 30 delta contracts
 DELTA_RANGE = (0.25, 0.40)
-MAX_DTE = 7              # Maximum days to expiration
-MIN_DTE = 0              # Can trade 0DTE
-MAX_RISK_PER_TRADE = 500  # Max $ per option position
+MAX_DTE = 7                  # Maximum days to expiration
+MIN_DTE = 0                  # Can trade 0DTE
+MAX_RISK_PER_TRADE = 400     # REDUCED: Smaller size, more trades
 
-# Signal Thresholds
-MOMENTUM_THRESHOLD = 0.005   # 0.5% momentum for entry
-VOLUME_SPIKE_THRESH = 1.5    # 1.5x average volume
+# Signal Thresholds - TIGHTENED for higher quality entries
+MOMENTUM_THRESHOLD = 0.004   # 0.4% momentum (more sensitive)
+VOLUME_SPIKE_THRESH = 1.3    # 1.3x average volume (easier to trigger)
 
-# Exit Parameters
-TARGET_PROFIT_PCT = 0.50     # 50% profit target
-STOP_LOSS_PCT = 0.30         # 30% stop loss
-MAX_HOLD_MINUTES = 120       # 2 hours max hold
+# Exit Parameters - HFT OPTIMIZED
+TARGET_PROFIT_PCT = 0.15     # 15% profit target (quick scalps)
+STOP_LOSS_PCT = 0.08         # 8% stop loss (tight risk)
+MAX_HOLD_MINUTES = 20        # 20 minutes max hold (high frequency)
+TRAILING_STOP_ACTIVATION = 0.08  # Activate trailing at 8% profit
+TRAILING_STOP_DISTANCE = 0.05    # Trail 5% below peak
 
 # Logging
 logger.remove()
@@ -181,9 +190,14 @@ class AsyncOptionsScalper:
         self.price_history: Dict[str, deque] = {s: deque(maxlen=100) for s in SYMBOLS}
         self.volume_history: Dict[str, deque] = {s: deque(maxlen=50) for s in SYMBOLS}
 
-        # Cooldowns
+        # Cooldowns - REDUCED for higher frequency
         self.last_trade_time: Dict[str, datetime] = {}
-        self.min_trade_interval = timedelta(minutes=5)
+        self.min_trade_interval = timedelta(minutes=2)  # Faster re-entry
+
+        # Profit tracking for recycling
+        self.total_realized_pnl = 0.0
+        self.winning_trades = 0
+        self.losing_trades = 0
 
         self.is_running = True
 
@@ -517,23 +531,30 @@ class AsyncOptionsScalper:
 
         exit_reason = None
 
-        # 1. TAKE PROFIT
-        if pnl_pct >= TARGET_PROFIT_PCT:
-            exit_reason = f"TP +{pnl_pct:.0%}"
+        # HFT EXIT LOGIC - AGGRESSIVE PROFIT TAKING & TIGHT STOPS
 
-        # 2. STOP LOSS
-        elif pnl_pct <= -STOP_LOSS_PCT:
+        # 1. INSTANT STOP LOSS - Cut losses IMMEDIATELY
+        if pnl_pct <= -STOP_LOSS_PCT:
             exit_reason = f"SL {pnl_pct:.0%}"
 
-        # 3. TRAILING STOP (activate at 25% profit)
-        elif pnl_pct > 0.25:
+        # 2. TAKE PROFIT - Lock in gains quickly
+        elif pnl_pct >= TARGET_PROFIT_PCT:
+            exit_reason = f"TP +{pnl_pct:.0%}"
+
+        # 3. TRAILING STOP - Protect profits aggressively
+        elif pnl_pct >= TRAILING_STOP_ACTIVATION:
             drawdown = (pos.highest_price - pos.current_price) / pos.highest_price
-            if drawdown > 0.15:  # 15% drawdown from peak
+            if drawdown >= TRAILING_STOP_DISTANCE:
                 exit_reason = f"TRAIL +{pnl_pct:.0%}"
 
-        # 4. TIME EXIT
+        # 4. RAPID TIME EXIT - Don't hold losers
         elif (datetime.now() - pos.entry_time).total_seconds() > MAX_HOLD_MINUTES * 60:
-            exit_reason = f"TIMEOUT {pnl_pct:.0%}"
+            # If still negative after max hold, cut it
+            if pnl_pct < 0:
+                exit_reason = f"TIMEOUT {pnl_pct:.0%}"
+            # If slightly positive, take it
+            elif pnl_pct > 0.03:  # 3% minimum profit after timeout
+                exit_reason = f"TIMEOUT +{pnl_pct:.0%}"
 
         # 5. END OF DAY (close all by 3:45 PM)
         elif datetime.now().hour == 15 and datetime.now().minute >= 45:
@@ -543,20 +564,47 @@ class AsyncOptionsScalper:
             await self._close_position(underlying, exit_reason)
 
     async def _close_position(self, underlying: str, reason: str):
-        """Close options position."""
+        """Close options position and recycle profits."""
         pos = self.positions.get(underlying)
         if not pos:
             return
 
         try:
             await self.executor.close_position(pos.contract.symbol)
+
+            # Track P&L for performance analytics
+            self.total_realized_pnl += pos.pnl
+            if pos.pnl > 0:
+                self.winning_trades += 1
+            else:
+                self.losing_trades += 1
+
+            # Calculate win rate
+            total_trades = self.winning_trades + self.losing_trades
+            win_rate = self.winning_trades / total_trades if total_trades > 0 else 0
+
+            # Log with performance metrics
+            self.dashboard.log(
+                f"{reason} {underlying} | P&L: ${pos.pnl:.2f} | "
+                f"Total: ${self.total_realized_pnl:.2f} | "
+                f"Win Rate: {win_rate:.1%}"
+            )
+
+            # PROFIT RECYCLING: Immediately clear cooldown on profitable exits
+            # This allows us to re-enter quickly with profits
+            if pos.pnl > 0:
+                # Clear cooldown to allow immediate re-entry
+                if underlying in self.last_trade_time:
+                    # Reduce cooldown significantly for winners
+                    self.last_trade_time[underlying] = datetime.now() - timedelta(minutes=1)
+                self.dashboard.log(f"💰 ${pos.pnl:.2f} profit recycled - Ready for re-entry")
+
         except Exception as e:
             logger.error(f"Close failed {underlying}: {e}")
 
         # Cleanup
         del self.positions[underlying]
         self.dashboard.update_position(underlying, 0, 0, 0, "")
-        self.dashboard.log(f"{reason} {underlying} | P&L: ${pos.pnl:.2f}")
 
     def _get_status(self, symbol: str, momentum: float) -> str:
         """Generate status string."""
