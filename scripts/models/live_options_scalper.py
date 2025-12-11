@@ -601,6 +601,9 @@ class AsyncOptionsScalper:
             total_trades = self.winning_trades + self.losing_trades
             win_rate = self.winning_trades / total_trades if total_trades > 0 else 0
 
+            # Record trade in dashboard for ML metrics
+            self.dashboard.record_trade(underlying, pos.pnl, reason)
+
             # Log with performance metrics
             self.dashboard.log(
                 f"{reason} {underlying} | P&L: ${pos.pnl:.2f} | "
