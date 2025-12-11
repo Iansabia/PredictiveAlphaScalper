@@ -10,7 +10,7 @@ Uses historical data to pre-train models so they don't start cold.
 import numpy as np
 import pandas as pd
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Any
 from datetime import datetime
 import pickle
 import os
@@ -25,17 +25,10 @@ from sklearn.model_selection import TimeSeriesSplit, cross_val_score
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
 import joblib
 
-
-@dataclass
-class TrainedModel:
-    """Container for a trained model with metadata"""
-    model: any
-    scaler: StandardScaler
-    feature_names: List[str]
-    metrics: Dict[str, float]
-    trained_at: datetime
-    symbol: str
-    model_type: str
+# Import TrainedModel from shared location
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tools.model_loader import TrainedModel
 
 
 class MLModelTrainer:

@@ -75,29 +75,51 @@ from alpaca.data.timeframe import TimeFrame
 load_dotenv()
 
 # ============================================================================
-# CONFIGURATION
+# LOAD OPTIMIZED PARAMETERS
+# ============================================================================
+
+def load_optimized_params():
+    """Load optimized parameters from JSON file"""
+    import json
+    params_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "optimized_params", "options_scalper_params.json"
+    )
+    if os.path.exists(params_path):
+        with open(params_path, 'r') as f:
+            data = json.load(f)
+            logger.info(f"Loaded optimized parameters from {params_path}")
+            return data.get('parameters', {})
+    return {}
+
+OPTIMIZED = load_optimized_params()
+
+# ============================================================================
+# CONFIGURATION - Optimized Parameters
 # ============================================================================
 
 SYMBOLS = OPTIONS  # Underlying symbols: SPY, QQQ, AAPL, etc.
-MAX_POSITIONS = 5            # INCREASED: More concurrent positions for HFT
-TARGET_DELTA = 0.30          # Target 30 delta contracts
-DELTA_RANGE = (0.25, 0.40)
-MAX_DTE = 7                  # Maximum days to expiration
-MIN_DTE = 0                  # Can trade 0DTE
-MAX_RISK_PER_TRADE = 400     # REDUCED: Smaller size, more trades
+MAX_POSITIONS = 5
+TARGET_DELTA = OPTIMIZED.get('target_delta', 0.35)
+DELTA_RANGE = (0.25, 0.45)
+MAX_DTE = 7
+MIN_DTE = 0
+MAX_RISK_PER_TRADE = 400
 
-# Signal Thresholds - TIGHTENED for higher quality entries
-MOMENTUM_THRESHOLD = 0.004   # 0.4% momentum (more sensitive)
-VOLUME_SPIKE_THRESH = 1.3    # 1.3x average volume (easier to trigger)
+# Signal Thresholds - OPTIMIZED
+SIGNAL_THRESHOLD = OPTIMIZED.get('signal_threshold', 0.45)
+RSI_THRESHOLD = OPTIMIZED.get('rsi_threshold', 35)
+MOMENTUM_LOOKBACK = int(OPTIMIZED.get('momentum_lookback', 10))
+MOMENTUM_THRESHOLD = 0.004
+VOLUME_SPIKE_THRESH = 1.3
 
-# Exit Parameters - ML-OPTIMIZED (162,000 simulations, Bayesian + Genetic)
-# ML Result: 17.1% TP / 9.5% SL = 1.19 PF, 50% Win, 21.36 Sharpe (ELITE!)
-TARGET_PROFIT_PCT = 0.171    # 17.1% profit target (ML-optimized)
-STOP_LOSS_PCT = 0.095        # 9.5% stop loss (ML-optimized)
-MAX_HOLD_MINUTES = 19        # 19 minutes max hold (20.5 trades/day)
+# Exit Parameters - OPTIMIZED via config file
+TARGET_PROFIT_PCT = OPTIMIZED.get('take_profit', 0.25)       # 25% profit target
+STOP_LOSS_PCT = OPTIMIZED.get('stop_loss', 0.15)             # 15% stop loss
+MAX_HOLD_MINUTES = 30
 MIN_HOLD_SECONDS = 60        # Minimum 60 seconds before exit (prevent instant exits)
-TRAILING_STOP_ACTIVATION = 0.141  # Activate trailing at 14.1% (ML-optimized)
-TRAILING_STOP_DISTANCE = 0.087    # Trail 8.7% below peak (ML-optimized)
+TRAILING_STOP_ACTIVATION = OPTIMIZED.get('trailing_pct', 0.10)  # Activate at 10%
+TRAILING_STOP_DISTANCE = 0.05                                    # Trail 5% below peak
 
 # Logging
 logger.remove()
