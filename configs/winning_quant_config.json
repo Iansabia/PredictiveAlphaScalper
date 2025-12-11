@@ -1,0 +1,32 @@
+{
+  "generated": "2025-12-10 16:00:53.175494",
+  "strategy": "quant_alpha_engine_v2",
+  "symbols": [
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "AMD",
+    "GOOGL",
+    "META",
+    "AMZN",
+    "TSLA",
+    "NFLX",
+    "CRM"
+  ],
+  "config": {
+    "signal_threshold": 0.2,
+    "target_pct": 0.01,
+    "stop_pct": 0.008,
+    "max_hold": 8,
+    "max_positions": 5,
+    "position_size_pct": 0.12
+  },
+  "performance": {
+    "probability_of_profit": 0.96888,
+    "expected_profit": 7261.8836142956225,
+    "worst_5pct": 876.8879241176055,
+    "win_rate": 0.5566666666666666,
+    "total_trades": 300,
+    "max_drawdown": 0.04201757293567513
+  }
+}

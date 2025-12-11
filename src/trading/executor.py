@@ -1,231 +1,223 @@
+"""
+Portfolio Executor for handling single-asset and multi-leg (pairs) trades.
+"""
 from dataclasses import dataclass, field
+import time
 from datetime import datetime
+from loguru import logger
+import numpy as np
+
 from src.strategy.signals import Signal, SignalType
 from src.trading.alpaca_client import AlpacaClient
-from loguru import logger
-import time
+from src.utils.performance_tracker import PerformanceTracker
 
 @dataclass
 class Position:
-    symbol: str
-    side: SignalType
-    qty: int
-    entry_price: float
-    stop_loss: float
+    """Represents an open position in the portfolio."""
+    position_key: str | tuple  # e.g., 'BTC/USD' or ('DOGE/USD', 'SHIB/USD')
+    side: SignalType  # e.g., LONG, SHORT, LONG_PAIR, SHORT_PAIR
     entry_time: datetime
-    candles_held: int = 0
+    
+    # For multi-leg positions, this will store details about each leg
+    legs: dict = field(default_factory=dict)
+    
+    # For single positions
+    qty: float = 0.0
+    entry_price: float = 0.0
+    
+    # Metadata
+    meta: dict = field(default_factory=dict)
 
-@dataclass
-class Trade:
-    symbol: str
-    side: str
-    qty: int
-    entry_price: float
-    exit_price: float
-    pnl: float
-    entry_time: datetime
-    exit_time: datetime
-    reason: str
-
-class OrderExecutor:
-    """Handles order execution and position tracking."""
-
-    def __init__(self, client: AlpacaClient, symbol: str, max_spread_pct: float = 0.0075):
+class PortfolioExecutor:
+    """
+    Handles order execution and position management for a portfolio of strategies.
+    """
+    def __init__(self, client: AlpacaClient, performance_tracker: PerformanceTracker, config: dict):
         self.client = client
-        self.symbol = symbol
-        self.position: Position | None = None
-        self.trades: list[Trade] = []
-        self.max_spread_pct = max_spread_pct  # Maximum acceptable bid/ask spread
-    
-    def execute_signal(self, signal: Signal, qty: int) -> bool:
-        """Execute a trading signal."""
-        if signal.type == SignalType.LONG:
-            return self._open_long(signal, qty)
-        elif signal.type == SignalType.SHORT:
-            return self._open_short(signal, qty)
-        elif signal.type in (SignalType.EXIT_LONG, SignalType.EXIT_SHORT):
-            return self._close_position(signal)
-        return False
-    
-    def _check_spread(self) -> tuple[float, float, bool]:
+        self.tracker = performance_tracker
+        self.config = config.get('executor', {})
+        
+        # Dollar amount to risk per trade (can be configured)
+        self.risk_per_trade = self.config.get('risk_per_trade_usd', 100.0)
+
+        # In-memory store for open positions
+        self.positions: dict[str | tuple, Position] = {}
+
+    def execute_signal(self, signal: Signal):
         """
-        Check current bid/ask spread and return (bid, ask, acceptable).
-        Returns (0, 0, False) if quote unavailable or spread too wide.
+        Main entry point to execute a trading signal. Routes to the correct handler.
         """
-        quote = self.client.get_latest_quote(self.symbol)
-        if not quote:
-            logger.warning(f"No quote available for {self.symbol}")
-            return (0, 0, False)
+        # For now, we focus on the new pairs trading logic.
+        # The old single-asset logic would need to be re-integrated here.
+        
+        if signal.type == SignalType.LONG_PAIR:
+            self._open_pair_position(signal, 'long')
+        elif signal.type == SignalType.SHORT_PAIR:
+            self._open_pair_position(signal, 'short')
+        elif signal.type == SignalType.EXIT_PAIR:
+            self._close_pair_position(signal)
+        else:
+            logger.warning(f"Executor does not currently handle signal type: {signal.type}")
 
-        bid = quote['bid']
-        ask = quote['ask']
-        mid = (bid + ask) / 2
-        spread_pct = (ask - bid) / mid
+    def _open_pair_position(self, signal: Signal, side: str):
+        """
+        Opens a pair trade by submitting two simultaneous market orders.
 
-        if spread_pct > self.max_spread_pct:
-            logger.warning(f"Spread too wide: {spread_pct*100:.2f}% > {self.max_spread_pct*100:.2f}%")
-            return (bid, ask, False)
+        Args:
+            signal: The LONG_PAIR or SHORT_PAIR signal from the strategy.
+            side: 'long' (buy spread) or 'short' (sell spread).
+        """
+        pair = signal.symbols
+        if pair in self.positions:
+            logger.warning(f"Cannot open pair position for {pair}: position already exists.")
+            return
 
-        return (bid, ask, True)
+        logger.info(f"Received {side.upper()}_PAIR signal for {pair}. Preparing orders...")
 
-    def _open_long(self, signal: Signal, qty: int) -> bool:
-        if self.position is not None:
-            logger.warning("Cannot open long: position already exists")
-            return False
+        sym1, sym2 = pair
+        hedge_ratio = signal.meta.get('hedge_ratio')
 
-        # Check spread before entering
-        bid, ask, spread_ok = self._check_spread()
-        if not spread_ok:
-            logger.warning("Skipping long entry due to wide spread")
-            return False
+        if hedge_ratio is None:
+            logger.error(f"Cannot execute pair trade for {pair}: Missing hedge_ratio in signal meta.")
+            return
 
-        # Use limit order at ask price (or slightly better)
-        # For crypto, use ask. For stocks, can try ask - $0.01
-        is_crypto = '/' in self.symbol
-        limit_price = ask if is_crypto else round(ask - 0.01, 2)
+        # Determine which legs need to sell (Alpaca doesn't support crypto shorting)
+        side1, side2 = ('buy', 'sell') if side == 'long' else ('sell', 'buy')
+
+        # Check for crypto short restriction
+        is_crypto1 = '/' in sym1
+        is_crypto2 = '/' in sym2
+
+        if (is_crypto1 and side1 == 'sell') or (is_crypto2 and side2 == 'sell'):
+            # For crypto pairs, we can only "short" if we already hold the asset
+            # Check if we have existing positions to sell
+            if is_crypto1 and side1 == 'sell':
+                existing_pos = self.client.get_position(sym1)
+                if not existing_pos or existing_pos.get('qty', 0) <= 0:
+                    logger.warning(f"Cannot short {sym1} (crypto). Alpaca doesn't support crypto shorting. Skipping trade.")
+                    return
+            if is_crypto2 and side2 == 'sell':
+                existing_pos = self.client.get_position(sym2)
+                if not existing_pos or existing_pos.get('qty', 0) <= 0:
+                    logger.warning(f"Cannot short {sym2} (crypto). Alpaca doesn't support crypto shorting. Skipping trade.")
+                    return
 
         try:
-            order_id = self.client.submit_limit_order(self.symbol, qty, 'buy', limit_price)
+            # Get latest prices for accurate sizing
+            price1 = self.client.get_latest_trade(sym1)
+            price2 = self.client.get_latest_trade(sym2)
 
-            # Wait briefly for fill (up to 5 seconds)
-            filled = False
-            for _ in range(10):
-                time.sleep(0.5)
-                status = self.client.get_order_status(order_id)
-                if status in ['filled', 'partially_filled']:
-                    filled = True
-                    break
+            if not price1 or not price2:
+                logger.error(f"Could not get latest prices for {pair}. Skipping trade.")
+                return
 
-            if not filled:
-                logger.warning(f"Limit order not filled after 5s, canceling")
-                # Cancel and fall back to market if needed
-                # For now, just skip
-                return False
+            # --- Calculate Quantities ---
+            # We risk a fixed dollar amount, split between the two legs.
+            # Here we will size based on leg1 and calculate leg2 size from hedge ratio.
+            qty1 = self.risk_per_trade / price1
+            qty2 = abs(qty1 * hedge_ratio)  # Ensure positive quantity
 
-            # Get actual fill price from position or order
-            actual_price = ask  # Approximate, should query order fill price
+            # --- Submit Orders ---
+            logger.info(f"Submitting {side1} order for {qty1:.6f} of {sym1}")
+            order1_id = self.client.submit_market_order(sym1, qty1, side1)
+            
+            logger.info(f"Submitting {side2} order for {qty2:.6f} of {sym2}")
+            order2_id = self.client.submit_market_order(sym2, qty2, side2)
 
-            self.position = Position(
-                symbol=self.symbol,
-                side=SignalType.LONG,
-                qty=qty,
-                entry_price=actual_price,
-                stop_loss=signal.stop_loss,
-                entry_time=datetime.now()
+            # NOTE: In a production system, we'd need robust order status checking.
+            # For now, we assume orders fill quickly.
+
+            # --- Create Position Record ---
+            position = Position(
+                position_key=pair,
+                side=signal.type,
+                entry_time=datetime.now(),
+                meta={
+                    'hedge_ratio': hedge_ratio,
+                    'z_score': signal.meta.get('z_score', 0.0),
+                },
+                legs={
+                    sym1: {'side': side1, 'qty': qty1, 'entry_price': price1, 'order_id': order1_id},
+                    sym2: {'side': side2, 'qty': qty2, 'entry_price': price2, 'order_id': order2_id},
+                }
             )
-
-            logger.info(f"LONG opened: {qty} @ {actual_price:.4f} (limit={limit_price:.4f}), SL={signal.stop_loss:.4f}")
-            return True
+            self.positions[pair] = position
+            logger.success(f"Successfully opened {side.upper()}_PAIR position for {pair}.")
 
         except Exception as e:
-            logger.error(f"Failed to open long: {e}")
-            return False
-    
-    def _open_short(self, signal: Signal, qty: int) -> bool:
-        if self.position is not None:
-            logger.warning("Cannot open short: position already exists")
-            return False
+            logger.error(f"Failed to open pair position for {pair}: {e}")
 
-        # Check spread before entering
-        bid, ask, spread_ok = self._check_spread()
-        if not spread_ok:
-            logger.warning("Skipping short entry due to wide spread")
-            return False
+    def _close_pair_position(self, signal: Signal):
+        """
+        Closes an open pair position by submitting opposing market orders.
+        """
+        pair = signal.symbols
+        position = self.positions.get(pair)
 
-        # Use limit order at bid price (or slightly better)
-        is_crypto = '/' in self.symbol
-        limit_price = bid if is_crypto else round(bid + 0.01, 2)
+        if not position:
+            logger.warning(f"Received EXIT_PAIR for {pair}, but no open position found.")
+            return
+
+        logger.info(f"Received EXIT_PAIR for {pair}. Closing position...")
+
+        sym1, sym2 = pair
+        leg1 = position.legs[sym1]
+        leg2 = position.legs[sym2]
 
         try:
-            order_id = self.client.submit_limit_order(self.symbol, qty, 'sell', limit_price)
+            # Submit opposing orders to close each leg
+            close_side1 = 'sell' if leg1['side'] == 'buy' else 'buy'
+            logger.info(f"Submitting {close_side1} order to close {leg1['qty']:.6f} of {sym1}")
+            self.client.submit_market_order(sym1, leg1['qty'], close_side1)
 
-            # Wait briefly for fill (up to 5 seconds)
-            filled = False
-            for _ in range(10):
-                time.sleep(0.5)
-                status = self.client.get_order_status(order_id)
-                if status in ['filled', 'partially_filled']:
-                    filled = True
-                    break
+            close_side2 = 'sell' if leg2['side'] == 'buy' else 'buy'
+            logger.info(f"Submitting {close_side2} order to close {leg2['qty']:.6f} of {sym2}")
+            self.client.submit_market_order(sym2, leg2['qty'], close_side2)
 
-            if not filled:
-                logger.warning(f"Limit order not filled after 5s, canceling")
-                return False
+            # --- Record the completed trade for performance tracking ---
+            exit_price1 = self.client.get_latest_trade(sym1)
+            exit_price2 = self.client.get_latest_trade(sym2)
 
-            actual_price = bid  # Approximate
-
-            self.position = Position(
-                symbol=self.symbol,
-                side=SignalType.SHORT,
-                qty=qty,
-                entry_price=actual_price,
-                stop_loss=signal.stop_loss,
-                entry_time=datetime.now()
+            # Calculate PnL for each leg
+            pnl1 = (exit_price1 - leg1['entry_price']) * leg1['qty'] if leg1['side'] == 'buy' else (leg1['entry_price'] - exit_price1) * leg1['qty']
+            pnl2 = (exit_price2 - leg2['entry_price']) * leg2['qty'] if leg2['side'] == 'buy' else (leg2['entry_price'] - exit_price2) * leg2['qty']
+            total_pnl = pnl1 + pnl2
+            
+            # Use the PerformanceTracker
+            # Note: We may need a more sophisticated trade recorder for pairs.
+            # For now, we record the PnL of the entire pair trade against the first symbol.
+            entry_notional = leg1['entry_price'] * leg1['qty']
+            self.tracker.record_trade(
+                symbol=f"{sym1}-{sym2}",
+                side=position.side.name,
+                entry_price=entry_notional,
+                exit_price=entry_notional + total_pnl, # Represent PnL change
+                qty=1, # Representing 1 unit of the pair trade
+                bars_held=0, # TODO: Need to track candles held for pairs
+                exit_reason=signal.reason,
+                entry_signal=f"Z-Score: {position.meta.get('z_score', 0.0):.2f}"
             )
-
-            logger.info(f"SHORT opened: {qty} @ {actual_price:.4f} (limit={limit_price:.4f}), SL={signal.stop_loss:.4f}")
-            return True
+            
+            logger.success(f"Pair position for {pair} closed. Total PnL: ${total_pnl:+.2f}")
+            
+            # Remove from open positions
+            del self.positions[pair]
 
         except Exception as e:
-            logger.error(f"Failed to open short: {e}")
-            return False
-    
-    def _close_position(self, signal: Signal) -> bool:
-        if self.position is None:
-            logger.warning("Cannot close: no position")
-            return False
-        
-        self.client.close_position(self.symbol)
-        
-        # Calculate P&L
-        if self.position.side == SignalType.LONG:
-            pnl = (signal.price - self.position.entry_price) * self.position.qty
-        else:
-            pnl = (self.position.entry_price - signal.price) * self.position.qty
-        
-        trade = Trade(
-            symbol=self.symbol,
-            side='long' if self.position.side == SignalType.LONG else 'short',
-            qty=self.position.qty,
-            entry_price=self.position.entry_price,
-            exit_price=signal.price,
-            pnl=pnl,
-            entry_time=self.position.entry_time,
-            exit_time=datetime.now(),
-            reason=signal.reason
-        )
-        self.trades.append(trade)
-        
-        logger.info(f"Position closed: PnL=${pnl:.2f} | {signal.reason}")
-        
-        self.position = None
-        return True
-    
-    def check_stop_loss(self, current_price: float) -> bool:
-        """Check if stop loss hit."""
-        if self.position is None:
-            return False
-        
-        if self.position.side == SignalType.LONG:
-            if current_price <= self.position.stop_loss:
-                signal = Signal(
-                    type=SignalType.EXIT_LONG,
-                    price=current_price,
-                    reason=f"Stop loss hit: {current_price:.2f} <= {self.position.stop_loss:.2f}"
-                )
-                return self._close_position(signal)
-        else:
-            if current_price >= self.position.stop_loss:
-                signal = Signal(
-                    type=SignalType.EXIT_SHORT,
-                    price=current_price,
-                    reason=f"Stop loss hit: {current_price:.2f} >= {self.position.stop_loss:.2f}"
-                )
-                return self._close_position(signal)
-        
-        return False
-    
-    def increment_candles_held(self):
-        """Increment candles held counter."""
-        if self.position:
-            self.position.candles_held += 1
+            logger.error(f"Failed to close pair position for {pair}: {e}")
+
+    def get_open_positions(self) -> dict:
+        """
+        Returns a simplified view of open positions for the strategy object.
+        Maps pair tuples to 'long' or 'short' strings for strategy consumption.
+        """
+        result = {}
+        for key, pos in self.positions.items():
+            # Convert SignalType to the string the strategy expects
+            if pos.side == SignalType.LONG_PAIR:
+                result[key] = 'long'
+            elif pos.side == SignalType.SHORT_PAIR:
+                result[key] = 'short'
+            else:
+                result[key] = pos.side.name.lower()
+        return result

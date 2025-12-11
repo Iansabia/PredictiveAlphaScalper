@@ -54,3 +54,8 @@ htmlcov/
 *.db
 backtest_results/
 data/
+logs/
+src/rust_core/target/
+__pycache__/
+venv/
+.env

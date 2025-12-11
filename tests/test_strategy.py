@@ -32,6 +32,8 @@ def config():
             'volume_lookback': 20,
             'require_momentum_persistence': False,  # Disable momentum persistence
             'momentum_persistence_bars': 3,
+            'require_macd_convergence': False,  # Disable MACD convergence check
+            'macd_convergence_lookback': 3,
             'dynamic_time_exit': False,  # Disable dynamic time exit
             'profit_extension_threshold': 0.005,
             'profit_extension_multiplier': 1.5,

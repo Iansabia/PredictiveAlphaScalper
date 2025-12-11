@@ -1,0 +1,37 @@
+[
+  {
+    "Symbol 1":"DOGE\/USD",
+    "Symbol 2":"BCH\/USD",
+    "P-Value":0.0433618888,
+    "Hedge Ratio":0.0002941956,
+    "Half-Life (days)":4.0208973379
+  },
+  {
+    "Symbol 1":"SHIB\/USD",
+    "Symbol 2":"LTC\/USD",
+    "P-Value":0.0029154966,
+    "Hedge Ratio":0.0000007377,
+    "Half-Life (days)":4.323631122
+  },
+  {
+    "Symbol 1":"DOGE\/USD",
+    "Symbol 2":"SHIB\/USD",
+    "P-Value":0.0132017184,
+    "Hedge Ratio":4514.2575650142,
+    "Half-Life (days)":5.9607774231
+  },
+  {
+    "Symbol 1":"AVAX\/USD",
+    "Symbol 2":"DOT\/USD",
+    "P-Value":0.02390898,
+    "Hedge Ratio":5.2086387688,
+    "Half-Life (days)":8.215149992
+  },
+  {
+    "Symbol 1":"SHIB\/USD",
+    "Symbol 2":"BCH\/USD",
+    "P-Value":0.0368299392,
+    "Hedge Ratio":0.0000000575,
+    "Half-Life (days)":9.913145504
+  }
+]

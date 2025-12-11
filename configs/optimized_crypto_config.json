@@ -1,0 +1,39 @@
+{
+  "generated": "2025-12-10 00:53:34.617868",
+  "best_params": {
+    "rsi_period": 14,
+    "ema_fast": 12,
+    "ema_slow": 26,
+    "bb_period": 20,
+    "bb_entry_threshold": 0.05,
+    "min_volume_ratio": 0.8,
+    "use_trailing": true,
+    "trailing_activation": 0.015,
+    "trailing_pct": 0.008,
+    "max_hold_hours": 48,
+    "position_size_pct": 0.2,
+    "target_pct": 0.035,
+    "stop_pct": -0.02,
+    "momentum_threshold": 0.018,
+    "rsi_oversold": 30,
+    "min_confidence": 0.55
+  },
+  "expected_performance": {
+    "profit_90d": -2459.199735615345,
+    "win_rate": 0.52101506740682,
+    "mc_p_profit": 0.1307,
+    "mc_p5": -6028.147109663822,
+    "mc_sharpe": -1.1355032661727276
+  },
+  "recommended_cryptos": [
+    "BAT/USD",
+    "SUSHI/USD",
+    "BCH/USD",
+    "CRV/USD",
+    "LINK/USD",
+    "GRT/USD",
+    "XTZ/USD"
+  ],
+  "walk_forward_consistent": 7,
+  "walk_forward_total": 18
+}

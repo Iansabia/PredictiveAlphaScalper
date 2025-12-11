@@ -1,0 +1,45 @@
+{
+  "generated": "2025-12-10 11:01:12.715664",
+  "strategy": "daily_swing",
+  "symbols": [
+    "COIN",
+    "TXN",
+    "UBER",
+    "AMD",
+    "MPWR",
+    "AVGO",
+    "AAPL",
+    "META",
+    "NVDA",
+    "QCOM",
+    "CRM",
+    "GOOGL",
+    "INTC",
+    "ROKU",
+    "ASML",
+    "MU",
+    "PYPL",
+    "BMY"
+  ],
+  "params": {
+    "rsi_period": 14,
+    "min_confirmations": 3,
+    "position_size": 0.15,
+    "trail_activate": 0.04,
+    "trail_amount": 0.02,
+    "max_days": 10,
+    "cooldown": 1,
+    "target": 0.04,
+    "stop": -0.05,
+    "rsi_oversold": 35,
+    "rsi_overbought": 75,
+    "breakout_threshold": 0.07,
+    "min_confidence": 0.6
+  },
+  "expected_performance": {
+    "probability_of_profit": 0.9162,
+    "expected_profit_1y": 2359.7641143539054,
+    "worst_5pct": -454.7479521848714,
+    "win_rate": 0.5566666666666666
+  }
+}

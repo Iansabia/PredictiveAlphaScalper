@@ -1,0 +1,43 @@
+{
+  "generated": "2025-12-10 17:19:03.057947",
+  "strategy": "quant_alpha_engine",
+  "symbols": [
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "AMD",
+    "GOOGL",
+    "META",
+    "AMZN",
+    "TSLA",
+    "COIN",
+    "NFLX",
+    "AVGO",
+    "CRM",
+    "NOW",
+    "UBER",
+    "PYPL"
+  ],
+  "config": {
+    "alpha_weights": {
+      "order_flow": 0.2,
+      "cross_asset": 0.35,
+      "regime": 0.15,
+      "ml": 0.15,
+      "momentum": 0.15
+    },
+    "signal_threshold": 0.15,
+    "target_pct": 0.01,
+    "stop_pct": 0.008,
+    "max_hold": 10,
+    "max_positions": 3,
+    "position_size_pct": 0.1
+  },
+  "expected_performance": {
+    "probability_of_profit": 0.96286,
+    "expected_profit_90d": 5526.094051777658,
+    "worst_5pct": 456.6918968154959,
+    "win_rate": 0.5079365079365079,
+    "total_trades": 252
+  }
+}

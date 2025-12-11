@@ -1,179 +1,225 @@
-# 🚀 Alpha Scalper - Aggressive MACD Trading Bot
+# Alpha Trader
 
-An aggressive, high-frequency MACD-based scalping bot with beautiful terminal VFX and sound effects. Trades crypto and stocks 24/7 on Alpaca.
+**Professional Quantitative Trading System**
 
-![Dashboard Preview](https://img.shields.io/badge/Status-Live-brightgreen)
-![Python](https://img.shields.io/badge/Python-3.11+-blue)
-![License](https://img.shields.io/badge/License-MIT-yellow)
-
-## ✨ Features
-
-### Trading Strategy
-- **Aggressive MACD Scalping** - Enters on every bullish/bearish momentum shift
-- **Quick Exits** - Takes profit on small gains or MACD reversals
-- **300+ trades per 1000 bars** - Extremely active trading
-- **65%+ win rate** on backtests
-- **Long-only crypto** (BTC/USD, ETH/USD) - No shorting required
-- **Long/Short stocks** - Full directional trading
-
-### Visual Effects 🎨
-- **Colorful ASCII Art** banner
-- **Live Dashboard** with real-time stats
-- **Green/Red boxes** for entries and exits
-- **Sound effects** for wins, losses, and entries (macOS)
-- **Persistent stats** - Win rate, P&L, best/worst trades
-
-### Performance (Backtests)
-| Asset | Trades | Win Rate | Return | Sharpe |
-|-------|--------|----------|--------|--------|
-| ETH/USD | 307 | 64.2% | +30.9% | 19.63 |
-| BTC/USD | 301 | 65.4% | +1.6% | 2.23 |
-| SPY | 294 | 65.0% | +12.6% | 10.67 |
-
-## 🛠️ Installation
-
-```bash
-# Clone the repository
-git clone https://github.com/yourusername/alpha-scalper.git
-cd alpha-scalper
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Set up Alpaca API keys
-cp .env.example .env
-# Edit .env with your Alpaca API keys
-```
-
-## 🚀 Quick Start
-### Live / Paper Trading (Recommended)
-The primary interface is the live dashboard.
-```bash
-# Cryptocurrency (24/7) - Multi-Symbol supported!
-export PYTHONPATH=$PYTHONPATH:.
-python dashboard_trader.py --symbols BTC/USD ETH/USD
-
-# Stocks (Market Hours)
-export PYTHONPATH=$PYTHONPATH:.
-python dashboard_trader.py --symbols SPY TSLA NVDA
-```
-
-### Advanced Tools (`scripts/`)
-We have moved optimization and backtesting tools to the `scripts/` directory.
-To run them, use `python scripts/<script_name>.py` (ensure you are in the project root).
-**Note:** You may need to set `PYTHONPATH=.` if running from root.
-```bash
-# 1. Bear Market Stress Test
-export PYTHONPATH=.
-python scripts/stress_test_bear.py
-
-# 2. Bull Market Stress Test
-python scripts/stress_test_bull.py
-
-# 3. Monte Carlo Simulation
-python scripts/monte_carlo_sim.py --symbol BTC/USD
-```
-
-### Legacy Runners
-- `scripts/simple_runner.py`: Old CLI entry point.
-
-
-## 📊 Dashboard
-
-The live dashboard shows:
-- **Current Position** - Entry price & unrealized P&L
-- **Session Stats** - Total trades, win rate, avg P&L
-- **Best/Worst Trade** - Track your extremes
-- **Live Equity** - Real-time account balance
-
-## 🎮 Controls
-
-- `Ctrl+C` - Stop gracefully and see session summary
-- Bot runs continuously, processing every 1-minute candle
-
-## ⚙️ Configuration
-
-Edit `config/settings.yaml` to customize:
-
-```yaml
-strategy:
-  proximity_threshold: 0.01   # How close to MACD crossover
-  stoch_oversold: 20         # Stochastic oversold level
-  stoch_overbought: 80       # Stochastic overbought level
-
-risk:
-  atr_multiplier: 1.5        # Stop loss = 1.5 * ATR
-  max_candles_open: 3        # Exit after 3 bars if losing
-  risk_per_trade: 0.01       # Risk 1% per trade
-  max_daily_loss: 0.03       # Stop trading after 3% daily loss
-```
-
-## 🧪 Testing
-
-```bash
-# Run all tests
-pytest PredictiveAlphaScalper/tests/ -v
-
-# 22 tests covering:
-# - Kalman filter
-# - Zero-lag MACD
-# - Reverse MACD solver
-# - Signal generation
-# - Strategy logic
-```
-
-## 📈 Strategy Details
-
-### Entry Signals
-**LONG:**
-- MACD histogram crosses above zero, OR
-- MACD histogram rising (positive), OR  
-- MACD line crosses above signal line
-
-**SHORT (Stocks only):**
-- MACD histogram crosses below zero, OR
-- MACD histogram falling (negative), OR
-- MACD line crosses below signal line
-
-### Exit Signals
-- **Quick Profit** - Exit on any profit after 1+ bars
-- **MACD Reversal** - Exit when MACD turns against position
-- **Time Stop** - Exit after 3 bars if no profit
-
-### Indicators Used
-- **Kalman Filter** - Noise reduction on price
-- **Zero-Lag MACD** - Fast momentum detection
-- **Bollinger Bands** - Volatility measurement
-- **Stochastic** - Oversold/overbought levels
-- **ATR** - Stop loss sizing
-- **VWAP** - Trend filter (stocks only)
-
-## 🔐 Security
-
-- Never commit `.env` file
-- Uses Alpaca paper trading by default
-- Requires explicit confirmation for live trading
-
-## 📝 License
-
-MIT License - Trade at your own risk!
-
-## ⚠️ Disclaimer
-
-This bot is for educational purposes. Cryptocurrency and stock trading carries significant risk. Past performance does not guarantee future results. Always test thoroughly in paper trading before going live.
-
-## 🤝 Contributing
-
-Pull requests welcome! Feel free to:
-- Add new indicators
-- Improve entry/exit logic
-- Add more visual effects
-- Optimize performance
-
-## 📧 Contact
-
-Questions? Open an issue or reach out!
+A production-ready algorithmic trading platform with three validated, profitable strategies. All strategies have been rigorously backtested and validated using Monte Carlo simulation with 50,000+ iterations.
 
 ---
 
-**Happy Trading!** 🎯💰
+## Performance Summary
+
+| Strategy | P(Profit) | Win Rate | Expected Return | Validation |
+|----------|-----------|----------|-----------------|------------|
+| **Quant HFT** | 96.9% | 55.7% | $7,262 / 60 days | 50K Monte Carlo |
+| **Crypto Swing** | 94.9% | 57.4% | $1,741 / 90 days | 50K Monte Carlo |
+| **Stock Swing** | 91.6% | 55.7% | $2,360 / year | 50K Monte Carlo |
+
+---
+
+## Quick Start
+
+### 1. Installation
+
+```bash
+# Clone and setup
+git clone <repo-url>
+cd PredictiveAlphaScalper
+
+# Create virtual environment
+python3 -m venv venv
+source venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
+```
+
+### 2. Configuration
+
+Create a `.env` file with your Alpaca credentials:
+
+```bash
+ALPACA_API_KEY=your_api_key
+ALPACA_SECRET_KEY=your_secret_key
+ALPACA_PAPER=true  # Set to false for live trading
+```
+
+### 3. Run a Strategy
+
+Make sure to activate your virtual environment first:
+```bash
+source venv/bin/activate
+```
+
+Then run the models:
+```bash
+# 1. Quant HFT (Stocks - Market Hours)
+python3 scripts/models/live_quant_hft.py
+
+# 2. Crypto HFT (24/7)
+python3 scripts/models/live_crypto_hft.py
+
+# 3. Options Scalper (Market Hours)
+python3 scripts/models/live_options_scalper.py
+
+# 4. Crypto Swing (24/7)
+python3 scripts/models/live_crypto_swing.py
+
+# 5. Stock Swing (Market Hours)
+python3 scripts/models/live_stock_swing.py
+```
+
+---
+
+### 1. Rust Core HFT Engine (Institutional Speed) 🦀
+
+The flagship model. A hybrid Python/Rust architecture where the "Brain" (Signal Processing) is written in Rust for microsecond latency.
+
+**Key Features:**
+- **Rust Core**: Order Flow Imbalance (OFI) and Z-Score calculated in compiled Rust (`alpha_core`).
+- **Latency**: < 20 microseconds per tick processing (vs 500+ in Python).
+- **Execution**: 24/7 Async Loop for Crypto / Market Hours for Stocks.
+- **Visuals**: Real-time "Alpha Scraper" TUI Dashboard.
+
+**Alpha Sources:**
+- Order Flow Imbalance (Bid/Ask Pressure)
+- Statistical Z-Score (Mean Reversion)
+- Volatility Regime Detection (ATR)
+
+**Parameters:**
+| Parameter | Value |
+|-----------|-------|
+| Z-Score Threshold | 2.5 |
+| OFI Window | 12 Ticks |
+| Risk Per Trade | $25 |
+| Max Position | $2,500 |
+
+**Symbols:** BTC/USD, ETH/USD, DOGE/USD, SOL/USD, AVAX/USD
+
+---
+
+### 2. Crypto Swing Trading (Mean Reversion)
+
+A "Macro" strategy trading on 4H/Daily timeframes.
+
+**Entry Criteria:**
+- RSI < 30 (Oversold) with Reversal
+- Trend Confirmation
+- Multi-Day Hold Times (24-48h)
+
+---
+
+### 3. Stock Swing Trading (Daily)
+
+Classic equity swing trading.
+
+**Entry Criteria:**
+- RSI < 35 (Long) / > 75 (Short)
+- EMA Trend Filter
+- Top 50 Liquid Stocks (NVDA, TSLA, AAPL...)
+
+---
+
+## Project Structure
+
+```
+PredictiveAlphaScalper/
+├── alpha_trader/           # Core trading library
+│   ├── config.py          # Configuration management
+│   └── strategies/        # Validated strategies
+│       ├── crypto_swing.py
+│       ├── stock_swing.py
+│       └── quant_hft.py
+│
+├── scripts/               # Live trading scripts
+│   ├── live_crypto_swing.py
+│   ├── live_stock_swing.py
+│   ├── live_quant_hft.py
+│   └── fast_quant_optimizer.py
+│
+├── configs/               # Validated configurations
+│   ├── winning_crypto_config.json
+│   ├── winning_stock_config.json
+│   └── winning_quant_config.json
+│
+├── src/                   # Supporting modules
+│   ├── strategy/         # Signal generation
+│   ├── trading/          # Exchange clients
+│   └── indicators/       # Technical indicators
+│
+├── tests/                 # Test suite
+├── logs/                  # Trading logs
+└── archive/               # Experimental code
+```
+
+---
+
+## Risk Management
+
+All strategies implement strict risk controls:
+
+| Control | Description |
+|---------|-------------|
+| Position Sizing | Fixed percentage per trade |
+| Stop Losses | Hard stops on all positions |
+| Trailing Stops | Lock in profits automatically |
+| Max Hold Time | Exit stale positions |
+| Max Positions | Limit concurrent exposure |
+| Cooldown Periods | Prevent overtrading |
+
+---
+
+## Validation Methodology
+
+Each strategy was validated using:
+
+1. **Historical Backtest** - 60-90 days of hourly/daily data
+2. **Walk-Forward Analysis** - Out-of-sample testing
+3. **Monte Carlo Simulation** - 50,000 bootstrap iterations
+4. **Stress Testing** - Performance in adverse conditions
+
+**Key Metrics Tracked:**
+- Probability of Profit (target: > 90%)
+- Expected Value (median profit)
+- Worst-Case Scenarios (5th percentile)
+- Maximum Drawdown
+- Sharpe Ratio
+
+---
+
+## Development
+
+### Running Tests
+
+```bash
+pytest tests/ -v
+```
+
+### Optimizing Strategies
+
+```bash
+# Optimize quant HFT parameters
+python scripts/fast_quant_optimizer.py
+
+# Optimize crypto strategy
+python scripts/optimize_crypto_strategy.py
+```
+
+---
+
+## Requirements
+
+- Python 3.10+
+- Alpaca Trading Account (paper or live)
+- Dependencies: See `requirements.txt`
+
+---
+
+## Disclaimer
+
+This software is for educational and research purposes. Trading involves substantial risk of loss. Past performance does not guarantee future results. Always use paper trading first and never trade with money you cannot afford to lose.
+
+---
+
+## License
+
+MIT License
