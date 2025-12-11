@@ -4,7 +4,12 @@ import shutil
 from datetime import datetime, timedelta
 from typing import Dict, List, Any, Optional
 from collections import deque
-import numpy as np
+
+try:
+    import numpy as np
+    HAS_NUMPY = True
+except ImportError:
+    HAS_NUMPY = False
 
 class TerminalDashboard:
     """
@@ -120,14 +125,23 @@ class TerminalDashboard:
             return 0.0
 
         returns = list(self.trade_history)
-        mean_return = np.mean(returns)
-        std_return = np.std(returns)
+
+        if HAS_NUMPY:
+            mean_return = np.mean(returns)
+            std_return = np.std(returns)
+            sqrt_factor = np.sqrt(252 * 20)
+        else:
+            # Fallback to Python builtins
+            mean_return = sum(returns) / len(returns)
+            variance = sum((x - mean_return) ** 2 for x in returns) / len(returns)
+            std_return = variance ** 0.5
+            sqrt_factor = (252 * 20) ** 0.5
 
         if std_return == 0:
             return 0.0
 
         # Annualized Sharpe (252 trading days, ~20 trades/day expected)
-        sharpe = (mean_return / std_return) * np.sqrt(252 * 20)
+        sharpe = (mean_return / std_return) * sqrt_factor
         return sharpe
 
     def get_trades_per_hour(self) -> float:
