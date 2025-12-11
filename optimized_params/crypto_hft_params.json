@@ -1,0 +1,14 @@
+{
+  "model": "crypto_hft",
+  "optimized_at": "2025-12-11T11:32:55.263623",
+  "parameters": {
+    "signal_threshold": 0.38630885089456246,
+    "take_profit": 0.0159362585966361,
+    "stop_loss": 0.0067779930025918455,
+    "trailing_pct": 0.004651590067895974,
+    "ofi_window": 52.0,
+    "rsi_oversold": 25.39364124780142,
+    "rsi_overbought": 74.15397202658296,
+    "volume_multiplier": 1.6193918348534635
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "optimized_at": "2025-12-11T11:33:45.180110",
+  "days_back": 30,
+  "iterations": 25,
+  "results": {
+    "crypto_hft": {
+      "score": 8.23533840425256,
+      "params": {
+        "signal_threshold": 0.38630885089456246,
+        "take_profit": 0.0159362585966361,
+        "stop_loss": 0.0067779930025918455,
+        "trailing_pct": 0.004651590067895974,
+        "ofi_window": 52.0,
+        "rsi_oversold": 25.39364124780142,
+        "rsi_overbought": 74.15397202658296,
+        "volume_multiplier": 1.6193918348534635
+      }
+    },
+    "crypto_swing": {
+      "score": 2.689825945198398,
+      "params": {
+        "signal_threshold": 0.3,
+        "take_profit": 0.058782513255538835,
+        "stop_loss": 0.03082188852223572,
+        "trailing_pct": 0.03,
+        "rsi_oversold": 32.54452489573181,
+        "rsi_overbought": 65.1824118376056,
+        "macd_weight": 0.4360174534954131,
+        "bb_weight": 0.2970099559513527
+      }
+    },
+    "stock_hft": {
+      "score": 1.8809202240530054,
+      "params": {
+        "signal_threshold": 0.4621846093581788,
+        "take_profit": 0.006903433470919768,
+        "stop_loss": 0.0021996423816802884,
+        "trailing_pct": 0.0029866521812289873,
+        "ofi_threshold": 2.363485885195791,
+        "momentum_weight": 0.31608070385508585
+      }
+    },
+    "stock_swing": {
+      "score": 0.8902236173153402,
+      "params": {
+        "signal_threshold": 0.5366956613903981,
+        "take_profit": 0.07122659024055988,
+        "stop_loss": 0.015,
+        "trailing_pct": 0.015425451182613587,
+        "rsi_oversold": 25.0,
+        "rsi_overbought": 71.9398896069357
+      }
+    },
+    "options_scalper": {
+      "score": -999,
+      "params": {
+        "signal_threshold": 0.6964064392318163,
+        "take_profit": 0.3100035638692633,
+        "stop_loss": 0.22380540636938515,
+        "trailing_pct": 0.1002853420824592,
+        "target_delta": 0.34446856667181697,
+        "rsi_threshold": 40.978509519239275,
+        "momentum_lookback": 14.0
+      }
+    }
+  }
+}

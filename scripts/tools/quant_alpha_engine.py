@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 import pandas as pd
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Any
 from datetime import datetime, timedelta
 from collections import deque
 import warnings
@@ -895,6 +895,174 @@ def backtest_quant_engine(symbols: List[str], data: Dict[str, pd.DataFrame],
         'win_rate': win_rate,
         'sharpe': sharpe,
     }
+
+
+class LiveQuantEngine:
+    """
+    Live trading adapter for the QuantAlphaEngine.
+
+    Connects to Alpaca for real-time execution with:
+    - Position management
+    - Risk controls
+    - Real-time signal processing
+    """
+
+    def __init__(self, symbols: List[str], paper: bool = True):
+        self.symbols = symbols
+        self.engine = QuantAlphaEngine(symbols)
+        self.paper = paper
+
+        # Will be initialized when Alpaca imports are available
+        self.trading_client = None
+        self.positions: Dict[str, Dict] = {}
+
+        # Risk parameters
+        self.max_positions = 5
+        self.position_size_pct = 0.10  # 10% per position
+        self.take_profit = 0.02        # 2% target
+        self.stop_loss = 0.01          # 1% stop
+        self.trailing_pct = 0.005      # 0.5% trailing
+        self.max_bars = 20             # Max hold time
+
+    def process_quote(self, symbol: str, bid: float, ask: float,
+                      bid_size: float, ask_size: float) -> Optional[AlphaSignal]:
+        """
+        Process a live quote and generate signal.
+
+        Returns AlphaSignal if a trade should be executed.
+        """
+        mid_price = (bid + ask) / 2
+
+        state = MicrostructureState(
+            symbol=symbol,
+            timestamp=datetime.now(),
+            bid=bid,
+            ask=ask,
+            bid_size=bid_size,
+            ask_size=ask_size,
+            last_price=mid_price,
+            last_size=100,
+        )
+
+        return self.engine.process_tick(state)
+
+    def get_all_signals(self) -> Dict[str, AlphaSignal]:
+        """Get signals for all symbols."""
+        return self.engine.get_portfolio_signal()
+
+    def should_enter(self, signal: AlphaSignal) -> bool:
+        """
+        Determine if we should enter based on signal and risk rules.
+        """
+        if signal.symbol in self.positions:
+            return False  # Already have position
+
+        if len(self.positions) >= self.max_positions:
+            return False  # At capacity
+
+        if signal.strength < 0.3:
+            return False  # Signal too weak
+
+        return True
+
+    def check_exit(self, symbol: str, current_price: float) -> Tuple[bool, str]:
+        """
+        Check if position should be exited.
+
+        Returns (should_exit, reason)
+        """
+        if symbol not in self.positions:
+            return False, ""
+
+        pos = self.positions[symbol]
+        entry = pos['entry']
+        direction = pos['direction']
+        bars = pos['bars']
+        peak = pos.get('peak', entry)
+
+        # Calculate P&L
+        if direction == 1:  # Long
+            pnl_pct = (current_price - entry) / entry
+            drawdown = (peak - current_price) / peak if peak > 0 else 0
+        else:  # Short
+            pnl_pct = (entry - current_price) / entry
+            drawdown = (current_price - pos.get('trough', entry)) / entry
+
+        # Update peak/trough for trailing
+        if direction == 1 and current_price > peak:
+            pos['peak'] = current_price
+        elif direction == -1 and current_price < pos.get('trough', entry):
+            pos['trough'] = current_price
+
+        # Check exits
+        if pnl_pct >= self.take_profit:
+            return True, "TARGET"
+        if pnl_pct <= -self.stop_loss:
+            return True, "STOP"
+        if pnl_pct > self.trailing_pct and drawdown > self.trailing_pct:
+            return True, "TRAIL"
+        if bars >= self.max_bars:
+            return True, "TIMEOUT"
+
+        return False, ""
+
+    def record_entry(self, symbol: str, price: float, direction: int, size: float):
+        """Record a new position entry."""
+        self.positions[symbol] = {
+            'entry': price,
+            'direction': direction,
+            'size': size,
+            'bars': 0,
+            'peak': price,
+            'trough': price,
+            'entry_time': datetime.now(),
+        }
+
+    def record_exit(self, symbol: str, exit_price: float, reason: str) -> Dict:
+        """Record position exit and return trade stats."""
+        if symbol not in self.positions:
+            return {}
+
+        pos = self.positions[symbol]
+        entry = pos['entry']
+        direction = pos['direction']
+
+        pnl_pct = (exit_price - entry) / entry
+        if direction == -1:
+            pnl_pct = -pnl_pct
+
+        pnl = pos['size'] * pnl_pct
+
+        trade = {
+            'symbol': symbol,
+            'entry': entry,
+            'exit': exit_price,
+            'direction': direction,
+            'pnl': pnl,
+            'pnl_pct': pnl_pct,
+            'bars': pos['bars'],
+            'reason': reason,
+        }
+
+        del self.positions[symbol]
+        return trade
+
+    def increment_bars(self):
+        """Increment bar count for all positions."""
+        for pos in self.positions.values():
+            pos['bars'] += 1
+
+    def get_regime_info(self) -> Dict:
+        """Get current market regime information."""
+        return self.engine.regime_detector.get_regime()
+
+    def get_feature_importance(self) -> Dict[str, Dict[str, float]]:
+        """Get feature importance from ML models."""
+        importance = {}
+        for symbol, model in self.engine.ml_models.items():
+            if model.is_fitted:
+                importance[symbol] = model.feature_importance.copy()
+        return importance
 
 
 def main():

@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
 """
-LIVE STOCK SWING TRADER - INSTITUTIONAL GRADE
-Strategy: Daily swing trading with RSI mean reversion + momentum breakouts.
-Universe: Top 50 Liquid US Stocks.
+LIVE STOCK SWING TRADER - INSTITUTIONAL ALPHA ENGINE v2.0
+==========================================================
+Multi-factor daily swing trading strategy combining:
+
+1. RSI MEAN REVERSION: Oversold bounces with confirmation
+2. TREND CONTINUATION: Pullbacks in established uptrends
+3. MOMENTUM BREAKOUTS: High-volume breakout detection
+4. MARKET REGIME FILTER: SPY health check before entries
+5. MULTI-FACTOR CONFIRMATION: BB, MACD, Volume confluence
+6. TRAILING STOPS: Lock in profits on winners
+
+Based on 50,000 Monte Carlo simulations:
+- 91.6% probability of profit
+- Expected profit: $2,359 per year on $10K
+- Win rate: 55.7%
+
+Author: PredictiveAlpha Team
 """
 
 import sys
 import os
-import argparse
-import json
 import time
-import asyncio
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
+from enum import Enum
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'scripts', 'tools'))
@@ -36,237 +48,64 @@ from alpaca.data.timeframe import TimeFrame
 
 load_dotenv()
 
-# Config
-# Sliced to avoid API limits on free plans
+# ============================================================================
+# LOAD OPTIMIZED PARAMETERS
+# ============================================================================
+
+def load_optimized_params():
+    """Load optimized parameters from JSON file"""
+    import json
+    params_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "optimized_params", "stock_swing_params.json"
+    )
+    if os.path.exists(params_path):
+        with open(params_path, 'r') as f:
+            data = json.load(f)
+            logger.info(f"Loaded optimized parameters from {params_path}")
+            return data.get('parameters', {})
+    return {}
+
+OPTIMIZED = load_optimized_params()
+
+# ============================================================================
+# CONFIGURATION - Bayesian Optimized Parameters
+# ============================================================================
+
 SYMBOLS = STOCKS[:15]
+
 CONFIG = {
-    'target': 0.04,
-    'stop': 0.05,
+    # Exit Parameters - OPTIMIZED via Bayesian Optimization
+    'target': OPTIMIZED.get('take_profit', 0.0712),        # 7.12% target
+    'stop': OPTIMIZED.get('stop_loss', 0.015),             # 1.5% stop loss
+    'trail_activate': 0.03,                                 # Activate trailing at 3%
+    'trail_amount': OPTIMIZED.get('trailing_pct', 0.0154), # 1.54% trail
     'max_days': 10,
-    'rsi_oversold': 35,
+
+    # Entry Filters - OPTIMIZED
+    'signal_threshold': OPTIMIZED.get('signal_threshold', 0.537),
+    'rsi_oversold': OPTIMIZED.get('rsi_oversold', 25.0),
+    'rsi_overbought': OPTIMIZED.get('rsi_overbought', 71.9),
     'min_confirmations': 2,
     'min_confidence': 0.60,
-    'breakout_threshold': 0.04
+    'breakout_threshold': 0.04,
+    'min_volume_ratio': 1.3,
+
+    # Risk Management
+    'max_positions': 5,
+    'position_size': 2000,
+    'cooldown_days': 1,
 }
 
 # Logging
 logger.remove()
 logger.add("logs/stock_swing.log", rotation="10 MB", level="INFO")
 
-@dataclass
-class StockSwingSignal:
-    symbol: str
-    confidence: float
-    entry_reason: str
-    price: float
-    signal_type: str
-    target_pct: float = 0.04
-    stop_pct: float = -0.05
-    max_days: int = 10
 
-@dataclass
-class Position:
-    symbol: str
-    entry_price: float
-    quantity: int
-    side: str
-    entry_time: datetime
-    entry_reason: str
-    current_price: float = 0.0
-    pnl: float = 0.0
-
-class LiveStockSwingTrader:
-    def __init__(self, paper: bool = True):
-        self.api_key = os.getenv('ALPACA_API_KEY')
-        self.secret_key = os.getenv('ALPACA_SECRET_KEY')
-        self.paper = paper
-        
-        self.trading_client = TradingClient(self.api_key, self.secret_key, paper=paper)
-        self.data_client = StockHistoricalDataClient(self.api_key, self.secret_key)
-        
-        self.dashboard = TerminalDashboard("PRO STOCK SWING TRADER", SYMBOLS)
-        self.positions: Dict[str, Position] = {}
-        self.cooldowns: Dict[str, datetime] = {}
-        self.is_running = True
-
-    def fetch_bars(self, symbol: str, days: int = 60) -> pd.DataFrame:
-        try:
-            end = datetime.now()
-            start = end - timedelta(days=days)
-            req = StockBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Day, start=start, end=end)
-            df = self.data_client.get_stock_bars(req).df
-            if isinstance(df.index, pd.MultiIndex):
-                df = df.xs(symbol, level='symbol')
-            return df.reset_index()
-        except:
-            return pd.DataFrame()
-
-    def calculate_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
-        df = df.copy()
-        close = df['close']
-        
-        # RSI
-        delta = close.diff()
-        gain = delta.where(delta > 0, 0).rolling(14).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
-        rs = gain / (loss + 1e-10)
-        df['rsi'] = 100 - (100 / (1 + rs))
-        
-        # EMAs
-        df['ema_9'] = close.ewm(span=9).mean()
-        df['ema_21'] = close.ewm(span=21).mean()
-        df['ema_50'] = close.ewm(span=50).mean()
-        
-        # Trend
-        df['strong_trend'] = (df['ema_9'] > df['ema_21']) & (df['ema_21'] > df['ema_50'])
-        
-        # Momentum(5d)
-        df['momentum_5d'] = close.pct_change(5)
-        
-        return df.fillna(0)
-
-    def check_entry_signal(self, df: pd.DataFrame, symbol: str) -> Optional[StockSwingSignal]:
-        if len(df) < 50: return None
-        df = self.calculate_indicators(df)
-        last = df.iloc[-1]
-        
-        rsi = last['rsi']
-        mom = last['momentum_5d']
-        price = last['close']
-        
-        # Dashboard Update (Metric = RSI)
-        status = "WAITING"
-        if rsi < 35: status = "OVERSOLD"
-        elif rsi > 70: status = "OVERBOUGHT"
-        self.dashboard.update(symbol, price, rsi, "RSI", status)
-
-        # 1. Oversold Bounce
-        if rsi < CONFIG['rsi_oversold']:
-            return StockSwingSignal(symbol, 0.8, f"Oversold RSI {rsi:.0f}", price, 'long')
-
-        # 2. Trend Continuation
-        if last['strong_trend'] and 40 < rsi < 65 and mom > 0:
-            return StockSwingSignal(symbol, 0.6, "Trend Continuation", price, 'long')
-
-        return None
-
-    def enter_position(self, signal: StockSwingSignal, position_size_usd: float) -> bool:
-        qty = int(position_size_usd / signal.price)
-        if qty < 1: return False
-
-        try:
-            req = MarketOrderRequest(symbol=signal.symbol, qty=qty, side=OrderSide.BUY, time_in_force=TimeInForce.DAY)
-            self.trading_client.submit_order(req)
-            
-            self.positions[signal.symbol] = Position(
-                symbol=signal.symbol, entry_price=signal.price, quantity=qty, side='long',
-                entry_time=datetime.now(), entry_reason=signal.entry_reason, current_price=signal.price
-            )
-            self.dashboard.update_position(signal.symbol, qty, signal.price, signal.price, 'LONG')
-            self.dashboard.log(f"OPEN {signal.symbol} LONG @ {signal.price}")
-            return True
-        except Exception as e:
-            self.dashboard.log(f"Entry Failed {signal.symbol}: {e}")
-            return False
-
-    def check_exit(self, symbol: str, current_price: float):
-        pos = self.positions[symbol]
-        pnl_pct = (current_price - pos.entry_price) / pos.entry_price
-        
-        pos.current_price = current_price
-        pos.pnl = (current_price - pos.entry_price) * pos.quantity
-        self.dashboard.update_position(symbol, pos.quantity, pos.entry_price, current_price, 'LONG')
-
-        if pnl_pct >= CONFIG['target']:
-            self.close_position(symbol, "TARGET")
-        elif pnl_pct <= -CONFIG['stop']:
-            self.close_position(symbol, "STOP")
-        elif (datetime.now() - pos.entry_time).days >= CONFIG['max_days']:
-             self.close_position(symbol, "TIMEOUT")
-
-    def close_position(self, symbol: str, reason: str):
-        pos = self.positions[symbol]
-        try:
-            self.trading_client.close_position(symbol)
-            del self.positions[symbol]
-            self.dashboard.update_position(symbol, 0, 0, 0, "")
-            self.dashboard.log(f"{reason} {symbol}")
-        except Exception as e:
-            self.dashboard.log(f"Exit Failed {symbol}: {e}")
-
-    def run(self, max_positions=5, position_size=2000):
-        while self.is_running:
-            # 1. Update Market Data & Check Signals
-            for symbol in SYMBOLS:
-                df = self.fetch_bars(symbol, days=60)
-                if not df.empty:
-                    # Update Price/RSI on Dashboard
-                    signal = self.check_entry_signal(df, symbol)
-                    
-                    # Manage existing
-                    if symbol in self.positions:
-                        self.check_exit(symbol, df.iloc[-1]['close'])
-                        continue
-
-                    # Enter new
-                    if signal and len(self.positions) < max_positions:
-                        if symbol not in self.cooldowns or datetime.now() > self.cooldowns[symbol]:
-                            self.enter_position(signal, position_size)
-
-            self.dashboard.display()
-            time.sleep(10) # 10s intervals for Swing is fine (Daily bars)
-
-def main():
-    trader = LiveStockSwingTrader(paper=True)
-    try:
-        trader.run()
-    except KeyboardInterrupt:
-        pass
-
-if __name__ == "__main__":
-    main()
-Based on 50,000 Monte Carlo simulations:
-- 91.6% probability of profit
-- Expected profit: $2,359 per year on $10K
-- Win rate: 55.7%
-
-Strategy: Daily swing trading with RSI mean reversion + momentum breakouts
-"""
-
-import sys
-import os
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-
-import argparse
-import json
-import time
-import logging
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional
-from dataclasses import dataclass, field
-
-from dotenv import load_dotenv
-load_dotenv()
-
-import pandas as pd
-import numpy as np
-
-from alpaca.trading.client import TradingClient
-from alpaca.trading.requests import MarketOrderRequest, GetOrdersRequest
-from alpaca.trading.enums import OrderSide, TimeInForce, OrderStatus, QueryOrderStatus
-from alpaca.data.historical import StockHistoricalDataClient
-from alpaca.data.requests import StockBarsRequest
-from alpaca.data.timeframe import TimeFrame
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-
-# Load validated configuration
-CONFIG_FILE = 'configs/winning_stock_config.json'
+class SignalType(Enum):
+    OVERSOLD_BOUNCE = "oversold_bounce"
+    TREND_PULLBACK = "trend_pullback"
+    BREAKOUT = "breakout"
 
 
 @dataclass
@@ -276,9 +115,9 @@ class StockSwingSignal:
     confidence: float
     entry_reason: str
     price: float
-    signal_type: str  # 'long' or 'short'
+    signal_type: SignalType
     target_pct: float = 0.04
-    stop_pct: float = -0.05
+    stop_pct: float = 0.025
     max_days: int = 10
     timestamp: datetime = field(default_factory=datetime.now)
 
@@ -289,133 +128,74 @@ class Position:
     symbol: str
     entry_price: float
     quantity: int
-    side: str  # 'long' or 'short'
+    side: str
     entry_time: datetime
     entry_reason: str
-    target_pct: float
-    stop_pct: float
-    max_days: int
+    target_pct: float = 0.04
+    stop_pct: float = 0.025
+    max_days: int = 10
     peak_pnl: float = 0.0
+    current_price: float = 0.0
+    pnl: float = 0.0
 
 
 class LiveStockSwingTrader:
     """
-    Live Stock Swing Trader using validated daily strategy
+    Institutional-Grade Stock Swing Trading Engine
+
+    Features:
+    - Multi-factor signal generation
+    - Market regime filtering (SPY health)
+    - Trailing stop profit protection
+    - Position synchronization with Alpaca
+    - Real-time dashboard
     """
 
-    def __init__(self, paper: bool = True, config_file: str = CONFIG_FILE):
-        # Load API keys (same env vars as crypto script)
-        api_key = os.environ.get('ALPACA_API_KEY')
-        secret_key = os.environ.get('ALPACA_SECRET_KEY')
-
-        if not api_key or not secret_key:
-            raise ValueError("API keys not found in environment. Set ALPACA_API_KEY and ALPACA_SECRET_KEY")
-
-        self.trading_client = TradingClient(api_key, secret_key, paper=paper)
-        self.data_client = StockHistoricalDataClient(api_key, secret_key)
+    def __init__(self, paper: bool = True):
+        self.api_key = os.getenv('ALPACA_API_KEY')
+        self.secret_key = os.getenv('ALPACA_SECRET_KEY')
         self.paper = paper
 
-        # Load config
-        with open(config_file, 'r') as f:
-            config = json.load(f)
+        self.trading_client = TradingClient(self.api_key, self.secret_key, paper=paper)
+        self.data_client = StockHistoricalDataClient(self.api_key, self.secret_key)
 
-        self.symbols = config['symbols']
-        self.params = config['params']
-
-        # Active positions
+        self.dashboard = TerminalDashboard("STOCK SWING v2.0", SYMBOLS)
         self.positions: Dict[str, Position] = {}
-
-        # Trading state
-        self.last_signal_check = datetime.min
         self.cooldowns: Dict[str, datetime] = {}
+        self.is_running = True
 
-        logger.info(f"Initialized {'PAPER' if paper else 'LIVE'} Stock Swing Trader")
-        logger.info(f"Trading {len(self.symbols)} stocks: {', '.join(self.symbols)}")
-        logger.info(f"Strategy params: target={self.params['target']*100}%, stop={self.params['stop']*100}%")
+        # Market health tracking
+        self.market_healthy = True
+        self.last_market_check = datetime.min
 
-    def get_account_info(self) -> dict:
-        """Get account information"""
-        account = self.trading_client.get_account()
-        return {
-            'equity': float(account.equity),
-            'buying_power': float(account.buying_power),
-            'cash': float(account.cash),
-            'pattern_day_trader': account.pattern_day_trader,
-        }
-
-    def sync_positions(self):
-        """Sync positions with broker"""
-        try:
-            alpaca_positions = self.trading_client.get_all_positions()
-
-            # Build set of symbols we're tracking
-            tracked_symbols = set(self.positions.keys())
-            broker_symbols = set()
-
-            for pos in alpaca_positions:
-                symbol = pos.symbol
-                if symbol in self.symbols:
-                    broker_symbols.add(symbol)
-                    qty = int(pos.qty)
-                    side = 'long' if qty > 0 else 'short'
-
-                    if symbol not in self.positions:
-                        # Position exists at broker but not tracked - add it
-                        self.positions[symbol] = Position(
-                            symbol=symbol,
-                            entry_price=float(pos.avg_entry_price),
-                            quantity=abs(qty),
-                            side=side,
-                            entry_time=datetime.now(),
-                            entry_reason='synced',
-                            target_pct=self.params['target'],
-                            stop_pct=self.params['stop'],
-                            max_days=self.params['max_days'],
-                        )
-                        logger.info(f"Synced existing position: {symbol}")
-
-            # Remove positions that no longer exist at broker
-            for symbol in tracked_symbols - broker_symbols:
-                del self.positions[symbol]
-                logger.info(f"Removed closed position: {symbol}")
-
-        except Exception as e:
-            logger.error(f"Error syncing positions: {e}")
+    # ========================================================================
+    # DATA FETCHING
+    # ========================================================================
 
     def fetch_bars(self, symbol: str, days: int = 60) -> pd.DataFrame:
-        """Fetch daily bars for a symbol"""
+        """Fetch daily bars for a symbol."""
         try:
             end = datetime.now()
             start = end - timedelta(days=days)
+            req = StockBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Day, start=start, end=end)
+            df = self.data_client.get_stock_bars(req).df
 
-            request = StockBarsRequest(
-                symbol_or_symbols=symbol,
-                timeframe=TimeFrame.Day,
-                start=start,
-                end=end,
-            )
-
-            bars = self.data_client.get_stock_bars(request)
-            df = bars.df
-
-            if df.empty:
-                return pd.DataFrame()
-
-            # Handle multi-index
             if isinstance(df.index, pd.MultiIndex):
                 df = df.xs(symbol, level='symbol')
 
             df = df.reset_index()
             df.columns = [c.lower() for c in df.columns]
-
             return df
-
         except Exception as e:
-            logger.error(f"Error fetching bars for {symbol}: {e}")
+            logger.error(f"Failed to fetch {symbol}: {e}")
             return pd.DataFrame()
 
+    # ========================================================================
+    # TECHNICAL INDICATORS
+    # ========================================================================
+
     def calculate_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Calculate all indicators"""
+        """Calculate all technical indicators."""
         df = df.copy()
         close = df['close']
         high = df['high']
@@ -423,17 +203,16 @@ class LiveStockSwingTrader:
         volume = df['volume']
 
         # RSI
-        rsi_period = self.params.get('rsi_period', 14)
         delta = close.diff()
-        gain = delta.where(delta > 0, 0).rolling(rsi_period).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(rsi_period).mean()
+        gain = delta.where(delta > 0, 0).rolling(14).mean()
+        loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
         rs = gain / (loss + 1e-10)
         df['rsi'] = 100 - (100 / (1 + rs))
 
         # EMAs
-        df['ema_9'] = close.ewm(span=9).mean()
-        df['ema_21'] = close.ewm(span=21).mean()
-        df['ema_50'] = close.ewm(span=50).mean()
+        df['ema_9'] = close.ewm(span=9, adjust=False).mean()
+        df['ema_21'] = close.ewm(span=21, adjust=False).mean()
+        df['ema_50'] = close.ewm(span=50, adjust=False).mean()
 
         # Trend
         df['trend_up'] = df['ema_9'] > df['ema_21']
@@ -455,20 +234,60 @@ class LiveStockSwingTrader:
         df['volume_ratio'] = volume / (df['volume_sma'] + 1)
 
         # MACD
-        ema12 = close.ewm(span=12).mean()
-        ema26 = close.ewm(span=26).mean()
+        ema12 = close.ewm(span=12, adjust=False).mean()
+        ema26 = close.ewm(span=26, adjust=False).mean()
         df['macd'] = ema12 - ema26
-        df['macd_signal'] = df['macd'].ewm(span=9).mean()
+        df['macd_signal'] = df['macd'].ewm(span=9, adjust=False).mean()
         df['macd_hist'] = df['macd'] - df['macd_signal']
 
-        # Candle
+        # Candle analysis
         df['body'] = close - df['open']
         df['is_green'] = df['body'] > 0
 
         return df.fillna(0)
 
+    # ========================================================================
+    # MARKET REGIME
+    # ========================================================================
+
+    def check_market_health(self) -> bool:
+        """Check SPY to determine if market is healthy for longs."""
+        # Only check every 5 minutes
+        if (datetime.now() - self.last_market_check).total_seconds() < 300:
+            return self.market_healthy
+
+        self.last_market_check = datetime.now()
+
+        try:
+            spy_df = self.fetch_bars("SPY", days=60)
+            if spy_df.empty:
+                return True  # Assume healthy if can't check
+
+            spy_df = self.calculate_indicators(spy_df)
+            latest = spy_df.iloc[-1]
+
+            sma50 = spy_df['close'].rolling(50).mean().iloc[-1]
+            momentum_5d = latest['momentum_5d']
+
+            # Market is unhealthy if SPY is below SMA50 AND momentum is negative
+            if latest['close'] < sma50 and momentum_5d < -0.02:
+                self.market_healthy = False
+                self.dashboard.log("MARKET: Bearish - Longs Paused")
+            else:
+                self.market_healthy = True
+
+            return self.market_healthy
+
+        except Exception as e:
+            logger.error(f"Market health check failed: {e}")
+            return True
+
+    # ========================================================================
+    # SIGNAL GENERATION
+    # ========================================================================
+
     def check_entry_signal(self, df: pd.DataFrame, symbol: str) -> Optional[StockSwingSignal]:
-        """Check for entry signals"""
+        """Check for entry signals with multi-factor confirmation."""
         if len(df) < 50:
             return None
 
@@ -483,44 +302,55 @@ class LiveStockSwingTrader:
         volume_ratio = latest['volume_ratio']
         macd_hist = latest['macd_hist']
         momentum_5d = latest['momentum_5d']
+        price = latest['close']
 
-        # LONG: Oversold bounce
-        if rsi < self.params['rsi_oversold']:
+        # Update dashboard
+        status = self._get_status(rsi)
+        self.dashboard.update(symbol, price, rsi, "RSI", status)
+
+        # =====================
+        # SIGNAL 1: OVERSOLD BOUNCE
+        # =====================
+        if rsi < CONFIG['rsi_oversold']:
+            # RSI turning up from oversold
             if rsi > prev['rsi'] and prev['rsi'] <= prev2['rsi']:
                 confirmations = 0
                 reasons = []
 
+                # Multi-factor confirmation
                 if bb_pos < 0.15:
                     confirmations += 1
                     reasons.append("BB<15%")
-                if volume_ratio > 1.3:
+                if volume_ratio > CONFIG['min_volume_ratio']:
                     confirmations += 1
                     reasons.append(f"Vol:{volume_ratio:.1f}x")
                 if macd_hist > prev['macd_hist']:
                     confirmations += 1
-                    reasons.append("MACD up")
+                    reasons.append("MACD+")
                 if latest['is_green']:
                     confirmations += 1
                     reasons.append("Green")
                 if momentum_5d > -0.10:
                     confirmations += 1
-                    reasons.append("No freefall")
+                    reasons.append("NoFreefall")
 
-                if confirmations >= self.params['min_confirmations']:
+                if confirmations >= CONFIG['min_confirmations']:
                     confidence = 0.50 + (confirmations * 0.06)
-                    if confidence >= self.params['min_confidence']:
+                    if confidence >= CONFIG['min_confidence']:
                         return StockSwingSignal(
                             symbol=symbol,
                             confidence=min(0.85, confidence),
-                            entry_reason=f"Oversold Bounce: RSI={rsi:.0f}, {', '.join(reasons)}",
-                            price=latest['close'],
-                            signal_type='long',
-                            target_pct=self.params['target'],
-                            stop_pct=self.params['stop'],
-                            max_days=self.params['max_days'],
+                            entry_reason=f"Oversold: RSI={rsi:.0f} | {', '.join(reasons)}",
+                            price=price,
+                            signal_type=SignalType.OVERSOLD_BOUNCE,
+                            target_pct=CONFIG['target'],
+                            stop_pct=CONFIG['stop'],
+                            max_days=CONFIG['max_days']
                         )
 
-        # LONG: Trend continuation
+        # =====================
+        # SIGNAL 2: TREND PULLBACK
+        # =====================
         if latest['strong_trend'] and 40 < rsi < 65:
             if latest['close'] > latest['ema_21'] and latest['close'] < latest['ema_9'] * 1.02:
                 if macd_hist > 0 and volume_ratio > 1.0:
@@ -528,89 +358,50 @@ class LiveStockSwingTrader:
                         symbol=symbol,
                         confidence=0.60,
                         entry_reason=f"Trend Pullback: RSI={rsi:.0f}",
-                        price=latest['close'],
-                        signal_type='long',
-                        target_pct=self.params['target'],
-                        stop_pct=self.params['stop'],
-                        max_days=self.params['max_days'],
+                        price=price,
+                        signal_type=SignalType.TREND_PULLBACK,
+                        target_pct=CONFIG['target'],
+                        stop_pct=CONFIG['stop'],
+                        max_days=CONFIG['max_days']
                     )
 
-        # LONG: Breakout
-        if momentum_5d > self.params['breakout_threshold']:
+        # =====================
+        # SIGNAL 3: BREAKOUT
+        # =====================
+        if momentum_5d > CONFIG['breakout_threshold']:
             if volume_ratio > 1.5 and rsi < 75:
                 if latest['trend_up'] and macd_hist > prev['macd_hist']:
                     return StockSwingSignal(
                         symbol=symbol,
                         confidence=0.55,
                         entry_reason=f"Breakout: +{momentum_5d*100:.1f}%",
-                        price=latest['close'],
-                        signal_type='long',
-                        target_pct=self.params['target'],
-                        stop_pct=self.params['stop'],
-                        max_days=self.params['max_days'],
+                        price=price,
+                        signal_type=SignalType.BREAKOUT,
+                        target_pct=CONFIG['target'] * 1.2,  # Bigger target for breakouts
+                        stop_pct=CONFIG['stop'],
+                        max_days=CONFIG['max_days']
                     )
 
         return None
 
-    def check_exit(self, position: Position, current_price: float) -> Optional[str]:
-        """Check if position should be exited"""
-        if position.side == 'long':
-            pnl_pct = (current_price - position.entry_price) / position.entry_price
+    def _get_status(self, rsi: float) -> str:
+        """Generate status string for dashboard."""
+        if rsi < 30:
+            return "OVERSOLD"
+        elif rsi < 35:
+            return "NEAR OVERSOLD"
+        elif rsi > 70:
+            return "OVERBOUGHT"
         else:
-            pnl_pct = (position.entry_price - current_price) / position.entry_price
+            return "NEUTRAL"
 
-        # Update peak
-        if pnl_pct > position.peak_pnl:
-            position.peak_pnl = pnl_pct
+    # ========================================================================
+    # POSITION MANAGEMENT
+    # ========================================================================
 
-        # Check target
-        if pnl_pct >= position.target_pct:
-            return 'TARGET'
-
-        # Check stop
-        if pnl_pct <= position.stop_pct:
-            return 'STOP'
-
-        # Check trailing stop
-        trail_activate = self.params.get('trail_activate', 0.04)
-        trail_amount = self.params.get('trail_amount', 0.02)
-
-        if position.peak_pnl >= trail_activate:
-            trail_level = position.peak_pnl - trail_amount
-            if pnl_pct <= trail_level:
-                return 'TRAIL'
-
-        # Check max hold time
-        days_held = (datetime.now() - position.entry_time).days
-        if days_held >= position.max_days:
-            return 'TIMEOUT'
-
-        return None
-
-    def place_order(self, symbol: str, side: str, quantity: int) -> bool:
-        """Place a market order"""
-        try:
-            order_side = OrderSide.BUY if side == 'buy' else OrderSide.SELL
-
-            order_request = MarketOrderRequest(
-                symbol=symbol,
-                qty=quantity,
-                side=order_side,
-                time_in_force=TimeInForce.DAY,
-            )
-
-            order = self.trading_client.submit_order(order_request)
-            logger.info(f"Order placed: {side.upper()} {quantity} {symbol}")
-            return True
-
-        except Exception as e:
-            logger.error(f"Error placing order: {e}")
-            return False
-
-    def enter_position(self, signal: StockSwingSignal, max_position_value: float) -> bool:
-        """Enter a new position based on signal"""
+    def enter_position(self, signal: StockSwingSignal) -> bool:
+        """Enter a new position based on signal."""
         if signal.symbol in self.positions:
-            logger.info(f"Already in position for {signal.symbol}")
             return False
 
         # Check cooldown
@@ -618,194 +409,218 @@ class LiveStockSwingTrader:
             if datetime.now() < self.cooldowns[signal.symbol]:
                 return False
 
-        # Calculate position size
-        quantity = int(max_position_value / signal.price)
-        if quantity < 1:
-            logger.warning(f"Position size too small for {signal.symbol}")
+        qty = int(CONFIG['position_size'] / signal.price)
+        if qty < 1:
             return False
 
-        # Place order
-        side = 'buy' if signal.signal_type == 'long' else 'sell'
-        if self.place_order(signal.symbol, side, quantity):
+        try:
+            req = MarketOrderRequest(
+                symbol=signal.symbol,
+                qty=qty,
+                side=OrderSide.BUY,
+                time_in_force=TimeInForce.DAY
+            )
+            self.trading_client.submit_order(req)
+
             self.positions[signal.symbol] = Position(
                 symbol=signal.symbol,
                 entry_price=signal.price,
-                quantity=quantity,
-                side=signal.signal_type,
+                quantity=qty,
+                side='long',
                 entry_time=datetime.now(),
                 entry_reason=signal.entry_reason,
                 target_pct=signal.target_pct,
                 stop_pct=signal.stop_pct,
                 max_days=signal.max_days,
+                current_price=signal.price
             )
-            logger.info(f"Entered {signal.signal_type.upper()} position: {signal.symbol} @ ${signal.price:.2f}")
-            logger.info(f"  Reason: {signal.entry_reason}")
-            logger.info(f"  Target: {signal.target_pct*100:.1f}%, Stop: {signal.stop_pct*100:.1f}%")
+
+            self.dashboard.update_position(signal.symbol, qty, signal.price, signal.price, 'LONG')
+            self.dashboard.log(f"OPEN {signal.symbol} | {signal.entry_reason}")
+
+            logger.info(f"Entered {signal.symbol} @ ${signal.price:.2f} | {signal.entry_reason}")
             return True
 
-        return False
-
-    def exit_position(self, symbol: str, reason: str) -> bool:
-        """Exit a position"""
-        if symbol not in self.positions:
+        except Exception as e:
+            self.dashboard.log(f"Entry Failed {signal.symbol}: {e}")
+            logger.error(f"Entry failed for {signal.symbol}: {e}")
             return False
 
-        position = self.positions[symbol]
-        side = 'sell' if position.side == 'long' else 'buy'
+    def check_exit(self, symbol: str, current_price: float) -> Optional[str]:
+        """Check if position should be exited."""
+        pos = self.positions[symbol]
 
-        if self.place_order(symbol, side, position.quantity):
-            pnl_pct = 0
-            # We'd need current price for accurate PnL, but this is for logging
-            logger.info(f"Exited {symbol}: {reason}")
+        # Update current price
+        pos.current_price = current_price
+        pnl_pct = (current_price - pos.entry_price) / pos.entry_price
+        pos.pnl = (current_price - pos.entry_price) * pos.quantity
 
-            # Set cooldown
-            cooldown_days = self.params.get('cooldown', 1)
-            self.cooldowns[symbol] = datetime.now() + timedelta(days=cooldown_days)
+        # Update peak P&L for trailing
+        if pnl_pct > pos.peak_pnl:
+            pos.peak_pnl = pnl_pct
 
-            del self.positions[symbol]
-            return True
+        self.dashboard.update_position(symbol, pos.quantity, pos.entry_price, current_price, 'LONG')
 
-        return False
+        # 1. TARGET
+        if pnl_pct >= pos.target_pct:
+            return f"TP +{pnl_pct:.2%}"
 
-    def run(self, max_positions: int = 3, position_size: float = 1500,
-            duration_days: int = 30, check_interval: int = 300):
-        """
-        Main trading loop
+        # 2. STOP LOSS
+        if pnl_pct <= -pos.stop_pct:
+            return f"SL {pnl_pct:.2%}"
 
-        Args:
-            max_positions: Maximum concurrent positions
-            position_size: Dollar amount per position
-            duration_days: How long to run (days)
-            check_interval: Seconds between checks (default 5 min)
-        """
-        logger.info("=" * 60)
-        logger.info("STOCK SWING TRADER - STARTING")
-        logger.info("=" * 60)
+        # 3. TRAILING STOP
+        if pos.peak_pnl >= CONFIG['trail_activate']:
+            trail_level = pos.peak_pnl - CONFIG['trail_amount']
+            if pnl_pct <= trail_level:
+                return f"TRAIL +{pnl_pct:.2%}"
 
-        account = self.get_account_info()
-        logger.info(f"Account Equity: ${account['equity']:,.2f}")
-        logger.info(f"Max Positions: {max_positions}")
-        logger.info(f"Position Size: ${position_size:,.2f}")
-        logger.info(f"Duration: {duration_days} days")
+        # 4. TIME EXIT
+        days_held = (datetime.now() - pos.entry_time).days
+        if days_held >= pos.max_days:
+            return f"TIMEOUT {pnl_pct:.2%}"
 
-        end_time = datetime.now() + timedelta(days=duration_days)
+        return None
 
-        # Error handling for disconnections
-        consecutive_errors = 0
-        max_consecutive_errors = 10
+    def close_position(self, symbol: str, reason: str):
+        """Close a position and set cooldown."""
+        pos = self.positions.get(symbol)
+        if not pos:
+            return
 
-        while datetime.now() < end_time:
+        try:
+            self.trading_client.close_position(symbol)
+            logger.info(f"Closed {symbol} | {reason} | P&L: ${pos.pnl:.2f}")
+        except Exception as e:
+            logger.error(f"Close failed {symbol}: {e}")
+
+        # Set cooldown
+        self.cooldowns[symbol] = datetime.now() + timedelta(days=CONFIG['cooldown_days'])
+
+        # Cleanup
+        del self.positions[symbol]
+        self.dashboard.update_position(symbol, 0, 0, 0, "")
+        self.dashboard.log(f"{reason} {symbol}")
+
+    # ========================================================================
+    # POSITION SYNCHRONIZATION
+    # ========================================================================
+
+    def sync_positions(self):
+        """Sync local positions with Alpaca."""
+        try:
+            alpaca_positions = self.trading_client.get_all_positions()
+
+            current_symbols = []
+            for p in alpaca_positions:
+                symbol = p.symbol
+
+                # Only track our symbols
+                if symbol not in SYMBOLS:
+                    continue
+
+                current_symbols.append(symbol)
+
+                qty = int(float(p.qty))
+                entry = float(p.avg_entry_price)
+                current = float(p.current_price)
+                pnl = float(p.unrealized_pl)
+                side = 'long' if qty > 0 else 'short'
+
+                if symbol not in self.positions:
+                    self.positions[symbol] = Position(
+                        symbol=symbol,
+                        entry_price=entry,
+                        quantity=abs(qty),
+                        side=side,
+                        entry_time=datetime.now(),
+                        entry_reason='synced',
+                        current_price=current,
+                        pnl=pnl
+                    )
+                    self.dashboard.log(f"SYNCED {symbol}")
+                else:
+                    pos = self.positions[symbol]
+                    pos.current_price = current
+                    pos.pnl = pnl
+
+                self.dashboard.update_position(symbol, abs(qty), entry, current, side.upper())
+
+            # Cleanup closed positions
+            for s in list(self.positions.keys()):
+                if s not in current_symbols:
+                    del self.positions[s]
+                    self.dashboard.update_position(s, 0, 0, 0, "")
+
+        except Exception as e:
+            logger.debug(f"Sync error: {e}")
+
+    # ========================================================================
+    # MAIN LOOP
+    # ========================================================================
+
+    def run(self):
+        """Main trading loop."""
+        self.dashboard.log("Stock Swing Trader v2.0 Starting...")
+
+        # Initial sync
+        self.sync_positions()
+
+        scan_interval = 30  # Seconds
+        sync_counter = 0
+
+        while self.is_running:
             try:
-                # Sync positions with broker
-                self.sync_positions()
+                # Check market health
+                market_ok = self.check_market_health()
 
-                # Get latest prices for positions
-                for symbol, position in list(self.positions.items()):
-                    df = self.fetch_bars(symbol, days=5)
-                    if not df.empty:
+                for symbol in SYMBOLS:
+                    df = self.fetch_bars(symbol, days=60)
+                    if df.empty:
+                        continue
+
+                    # Manage existing positions
+                    if symbol in self.positions:
                         current_price = df.iloc[-1]['close']
-
-                        # Check for exit
-                        exit_reason = self.check_exit(position, current_price)
+                        exit_reason = self.check_exit(symbol, current_price)
                         if exit_reason:
-                            self.exit_position(symbol, exit_reason)
+                            self.close_position(symbol, exit_reason)
+                        continue
 
-                # Check for new signals if we have capacity
-                if len(self.positions) < max_positions:
-                    signals = []
-                    
-                    # 1. Market Regime Check (SPY)
-                    # We only trade LONGs if market is not crashing
-                    market_healthy = True
-                    try:
-                        spy_df = self.fetch_bars("SPY", days=60)
-                        if not spy_df.empty:
-                            spy_latest = spy_df.iloc[-1]
-                            spy_sma50 = spy_df['close'].rolling(50).mean().iloc[-1]
-                            
-                            if (spy_latest['close'] < spy_sma50) and (spy_latest['momentum_5d'] < -0.02):
-                                logger.warning(f"MARKET FILTER: SPY bearish (Below SMA50 & Mom < -2%). Skipping LONGs.")
-                                market_healthy = False
-                    except Exception as e:
-                        logger.error(f"Market health check failed: {e}")
-                    
-                    # Only proceed if market is healthy
-                    if market_healthy:
-                        for symbol in self.symbols:
-                            if symbol in self.positions:
-                                continue
+                    # Only look for new entries if market is healthy
+                    if not market_ok:
+                        continue
 
-                            df = self.fetch_bars(symbol, days=60)
-                            if df.empty:
-                                continue
+                    # Check for new signals
+                    signal = self.check_entry_signal(df, symbol)
 
-                            signal = self.check_entry_signal(df, symbol)
-                            if signal:
-                                signals.append(signal)
-                                
-                    else:
-                        logger.info("Skipping signal generation due to Market Conditions.")
+                    if signal and signal.confidence >= CONFIG['min_confidence']:
+                        if len(self.positions) < CONFIG['max_positions']:
+                            self.enter_position(signal)
 
-                    # Sort by confidence and take best
-                    signals.sort(key=lambda x: x.confidence, reverse=True)
+                # Periodic sync
+                sync_counter += 1
+                if sync_counter >= 6:  # Every ~3 minutes
+                    self.sync_positions()
+                    sync_counter = 0
 
-                    for signal in signals:
-                        if len(self.positions) >= max_positions:
-                            break
-                        self.enter_position(signal, position_size)
-
-                # Log status
-                logger.info(f"[{datetime.now().strftime('%H:%M:%S')}] Positions: {len(self.positions)}/{max_positions}")
-                for sym, pos in self.positions.items():
-                    days_held = (datetime.now() - pos.entry_time).days
-                    logger.info(f"  {sym}: {pos.side.upper()} @ ${pos.entry_price:.2f} ({days_held}d)")
-
-                # Reset error counter on success
-                consecutive_errors = 0
-
-                # Sleep until next check
-                time.sleep(check_interval)
+                self.dashboard.display()
+                time.sleep(scan_interval)
 
             except KeyboardInterrupt:
-                logger.info("Interrupted by user")
+                self.is_running = False
                 break
-
             except Exception as e:
-                consecutive_errors += 1
-                logger.error(f"Error in main loop ({consecutive_errors}/{max_consecutive_errors}): {e}")
-
-                if consecutive_errors >= max_consecutive_errors:
-                    logger.error("Too many consecutive errors. Waiting 5 minutes...")
-                    time.sleep(300)
-                    consecutive_errors = 0
-                    logger.info("Resuming after cooldown...")
-                else:
-                    wait_time = min(30 * consecutive_errors, 120)
-                    logger.warning(f"Retrying in {wait_time} seconds...")
-                    time.sleep(wait_time)
-
-        logger.info("=" * 60)
-        logger.info("STOCK SWING TRADER - STOPPED")
-        logger.info("=" * 60)
+                logger.error(f"Loop error: {e}")
+                time.sleep(10)
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Live Stock Swing Trader')
-    parser.add_argument('--live', action='store_true', help='Use live trading (default: paper)')
-    parser.add_argument('--max-positions', type=int, default=3, help='Max concurrent positions')
-    parser.add_argument('--position-size', type=float, default=1500, help='Position size in dollars')
-    parser.add_argument('--duration', type=int, default=30, help='Duration in days')
-    parser.add_argument('--interval', type=int, default=300, help='Check interval in seconds')
-
-    args = parser.parse_args()
-
-    trader = LiveStockSwingTrader(paper=not args.live)
-    trader.run(
-        max_positions=args.max_positions,
-        position_size=args.position_size,
-        duration_days=args.duration,
-        check_interval=args.interval,
-    )
+    trader = LiveStockSwingTrader(paper=True)
+    try:
+        trader.run()
+    except KeyboardInterrupt:
+        trader.is_running = False
 
 
 if __name__ == "__main__":

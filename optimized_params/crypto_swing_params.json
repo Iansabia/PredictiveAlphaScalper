@@ -1,0 +1,14 @@
+{
+  "model": "crypto_swing",
+  "optimized_at": "2025-12-11T11:33:02.177155",
+  "parameters": {
+    "signal_threshold": 0.3,
+    "take_profit": 0.058782513255538835,
+    "stop_loss": 0.03082188852223572,
+    "trailing_pct": 0.03,
+    "rsi_oversold": 32.54452489573181,
+    "rsi_overbought": 65.1824118376056,
+    "macd_weight": 0.4360174534954131,
+    "bb_weight": 0.2970099559513527
+  }
+}

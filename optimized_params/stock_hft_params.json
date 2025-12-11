@@ -1,0 +1,12 @@
+{
+  "model": "stock_hft",
+  "optimized_at": "2025-12-11T11:33:32.328624",
+  "parameters": {
+    "signal_threshold": 0.4621846093581788,
+    "take_profit": 0.006903433470919768,
+    "stop_loss": 0.0021996423816802884,
+    "trailing_pct": 0.0029866521812289873,
+    "ofi_threshold": 2.363485885195791,
+    "momentum_weight": 0.31608070385508585
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "model": "options_scalper",
+  "optimized_at": "2025-12-11T11:33:45.179973",
+  "note": "Manually tuned - insufficient data for Bayesian optimization",
+  "parameters": {
+    "signal_threshold": 0.45,
+    "take_profit": 0.25,
+    "stop_loss": 0.15,
+    "trailing_pct": 0.10,
+    "target_delta": 0.35,
+    "rsi_threshold": 35,
+    "momentum_lookback": 10,
+    "min_volume": 100,
+    "max_spread_pct": 0.05,
+    "position_size_pct": 0.05
+  }
+}
