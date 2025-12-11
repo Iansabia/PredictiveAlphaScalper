@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 from alpaca.data.live.stock import StockDataStream
 from alpaca.data.enums import DataFeed
 
-load_dotenv()
+load_dotenv(override=True)  # Force use .env file keys
 
 async def test_websocket():
     api_key = os.getenv('ALPACA_API_KEY')

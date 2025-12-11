@@ -4,7 +4,8 @@ import os
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+# Force override shell environment with .env file
+load_dotenv(override=True)
 
 api_key = os.getenv('ALPACA_API_KEY')
 secret_key = os.getenv('ALPACA_SECRET_KEY')

@@ -2,6 +2,10 @@ import asyncio
 import os
 from typing import Dict, List, Callable, Awaitable, Any
 from loguru import logger
+from dotenv import load_dotenv
+
+# Force use .env file (override shell environment)
+load_dotenv(override=True)
 
 from alpaca.data.live.stock import StockDataStream
 from alpaca.data.live.crypto import CryptoDataStream
