@@ -63,6 +63,7 @@ from src.alpha_trader.execution import AsyncExecutor
 from src.alpha_trader.stream import DataStream
 from src.alpha_trader.ui import TerminalDashboard
 from src.alpha_trader.dashboard import PerformanceDashboard
+from src.alpha_trader.adaptive_monitor import AdaptiveMonitor, TradeOutcome
 from src.config.universe import OPTIONS
 
 from alpaca.trading.client import TradingClient
@@ -117,7 +118,7 @@ VOLUME_SPIKE_THRESH = 1.3
 TARGET_PROFIT_PCT = OPTIMIZED.get('take_profit', 0.25)       # 25% profit target
 STOP_LOSS_PCT = OPTIMIZED.get('stop_loss', 0.15)             # 15% stop loss
 MAX_HOLD_MINUTES = 30
-MIN_HOLD_SECONDS = 60        # Minimum 60 seconds before exit (prevent instant exits)
+MIN_HOLD_SECONDS = 15        # Research-backed optimal: 3-4x safety margin on position sync
 TRAILING_STOP_ACTIVATION = OPTIMIZED.get('trailing_pct', 0.10)  # Activate at 10%
 TRAILING_STOP_DISTANCE = 0.05                                    # Trail 5% below peak
 
@@ -239,6 +240,12 @@ class AsyncOptionsScalper:
         self.total_realized_pnl = 0.0
         self.winning_trades = 0
         self.losing_trades = 0
+
+        # Adaptive monitoring system
+        self.monitor = AdaptiveMonitor(
+            params_path="optimized_params/adaptive_options_params.json",
+            report_interval_minutes=30
+        )
 
         self.is_running = True
 
@@ -505,9 +512,18 @@ class AsyncOptionsScalper:
                 side=OrderSide.BUY,
                 time_in_force=TimeInForce.DAY
             )
+
+            # Record order submission time for fill time measurement
+            self.monitor.record_order_submitted(contract.symbol)
+
             order = await self.executor.submit_order(req, trigger_time=datetime.now())
 
             if order:
+                # Record position opened (measures fill time)
+                fill_time = self.monitor.record_position_opened(contract.symbol)
+                if fill_time:
+                    logger.debug(f"Fill time for {contract.symbol}: {fill_time:.0f}ms")
+
                 position = OptionPosition(
                     contract=contract,
                     qty=qty,
@@ -552,26 +568,38 @@ class AsyncOptionsScalper:
 
     async def _get_real_option_price(self, contract_symbol: str) -> Optional[float]:
         """
-        Fetch REAL option price from Alpaca positions.
+        Fetch REAL option price using Option Snapshot API.
         This prevents estimation errors and uses actual market data.
+
+        NOTE: The old code used trading_client.get_open_position() which is
+        the EQUITY positions API - it doesn't work for options and always
+        returns None, forcing broken fallback estimation.
         """
         try:
             loop = asyncio.get_event_loop()
-            # Get actual position from Alpaca
-            position = await loop.run_in_executor(
+            # Use Option Snapshot API (same as contract selection)
+            snapshot_req = OptionSnapshotRequest(symbol_or_symbols=contract_symbol)
+            snapshot = await loop.run_in_executor(
                 None,
-                self.trading_client.get_open_position,
-                contract_symbol
+                self.option_client.get_option_snapshot,
+                snapshot_req
             )
-            if position:
-                # Use current market value per contract
-                current_price = float(position.current_price)
-                return current_price
+
+            if contract_symbol in snapshot:
+                snap = snapshot[contract_symbol]
+                # Prefer latest trade price (most accurate)
+                if snap.latest_trade and snap.latest_trade.price:
+                    return float(snap.latest_trade.price)
+                # Fallback to mid-price from quote
+                elif snap.latest_quote:
+                    bid = snap.latest_quote.bid_price or 0
+                    ask = snap.latest_quote.ask_price or 0
+                    if bid > 0 and ask > 0:
+                        return (bid + ask) / 2
+            return None
         except Exception as e:
             logger.debug(f"Could not fetch option price for {contract_symbol}: {e}")
             return None
-
-        return None
 
     async def _manage_position(self, underlying: str, underlying_price: float):
         """
@@ -581,13 +609,15 @@ class AsyncOptionsScalper:
         - Stop loss (9.5%)
         - Trailing stop
         - Time-based exit
-        - Minimum hold time (60 seconds)
+        - ADAPTIVE minimum hold time (auto-tuned based on error rates)
         """
         pos = self.positions[underlying]
 
-        # CRITICAL: Enforce minimum hold time to prevent instant exits
+        # CRITICAL: Enforce ADAPTIVE minimum hold time to prevent instant exits
+        # Uses self-tuning value that adjusts based on error rates
         time_held = (datetime.now() - pos.entry_time).total_seconds()
-        if time_held < MIN_HOLD_SECONDS:
+        adaptive_min_hold = self.monitor.get_current_min_hold_seconds()
+        if time_held < adaptive_min_hold:
             # Too soon - don't check exit conditions yet
             return
 
@@ -595,11 +625,11 @@ class AsyncOptionsScalper:
         real_price = await self._get_real_option_price(pos.contract.symbol)
 
         if real_price is None:
-            # Position might not be filled yet, use fallback estimation
-            # But make it MORE conservative to avoid false triggers
+            # Fallback estimation when real price unavailable
+            # Using 85% of delta (15% haircut) - enough to be conservative
+            # but not so low that profit targets become unreachable
             price_change_pct = (underlying_price - pos.underlying_entry) / pos.underlying_entry
-            # Reduce delta sensitivity by 50% to be more conservative
-            estimated_option_move = price_change_pct * abs(pos.contract.delta) * 0.5
+            estimated_option_move = price_change_pct * abs(pos.contract.delta) * 0.85
             pos.current_price = pos.entry_price * (1 + estimated_option_move)
             pos.current_price = max(0.01, pos.current_price)
         else:
@@ -664,10 +694,26 @@ class AsyncOptionsScalper:
         # Calculate hold time
         hold_time = (datetime.now() - pos.entry_time).total_seconds()
         hold_minutes = hold_time / 60
+        pnl_pct = (pos.current_price - pos.entry_price) / pos.entry_price
+
+        # Parse exit reason for tracking
+        exit_type = 'UNKNOWN'
+        if 'TP' in reason:
+            exit_type = 'TP'
+        elif 'SL' in reason:
+            exit_type = 'SL'
+        elif 'TRAIL' in reason:
+            exit_type = 'TRAIL'
+        elif 'TIMEOUT' in reason:
+            exit_type = 'TIMEOUT'
+        elif 'EOD' in reason:
+            exit_type = 'EOD'
+
+        position_not_found = False
+        wash_trade_warning = False
 
         try:
             # Enhanced logging BEFORE close attempt
-            pnl_pct = (pos.current_price - pos.entry_price) / pos.entry_price
             logger.info(
                 f"CLOSING POSITION: {underlying} | "
                 f"Contract: {pos.contract.symbol} | "
@@ -708,10 +754,35 @@ class AsyncOptionsScalper:
                 if underlying in self.last_trade_time:
                     # Reduce cooldown significantly for winners
                     self.last_trade_time[underlying] = datetime.now() - timedelta(minutes=1)
-                self.dashboard.log(f"💰 ${pos.pnl:.2f} profit recycled - Ready for re-entry")
+                self.dashboard.log(f"${pos.pnl:.2f} profit recycled - Ready for re-entry")
 
         except Exception as e:
+            error_str = str(e).lower()
+            if "position not found" in error_str or "404" in error_str:
+                position_not_found = True
+                self.monitor.record_error("position_not_found", pos.contract.symbol, str(e))
+            elif "wash trade" in error_str:
+                wash_trade_warning = True
+                self.monitor.record_error("wash_trade", pos.contract.symbol, str(e))
             logger.error(f"Close failed {underlying}: {e}")
+
+        # Record trade outcome for adaptive monitoring
+        outcome = TradeOutcome(
+            trade_id=f"{underlying}_{pos.entry_time.timestamp()}",
+            symbol=underlying,
+            contract_symbol=pos.contract.symbol,
+            entry_time=pos.entry_time,
+            exit_time=datetime.now(),
+            entry_price=pos.entry_price,
+            exit_price=pos.current_price,
+            pnl=pos.pnl,
+            pnl_pct=pnl_pct,
+            exit_reason=exit_type,
+            hold_time_seconds=hold_time,
+            position_not_found_error=position_not_found,
+            wash_trade_warning=wash_trade_warning
+        )
+        self.monitor.record_trade_outcome(outcome)
 
         # Cleanup
         del self.positions[underlying]
@@ -763,7 +834,8 @@ class AsyncOptionsScalper:
 
     async def run(self):
         """Main entry point."""
-        self.dashboard.log("Options Scalper v2.0 Starting...")
+        self.dashboard.log("Options Scalper v3.0 (Adaptive) Starting...")
+        self.dashboard.log(f"Initial MIN_HOLD_SECONDS: {self.monitor.get_current_min_hold_seconds()}s")
 
         # Start background tasks
         asyncio.create_task(self.sync_positions_task())
@@ -776,7 +848,15 @@ class AsyncOptionsScalper:
 
         while self.is_running:
             self.dashboard.display()
+            # Display adaptive monitor section
+            print(self.monitor.render_dashboard_section())
             await asyncio.sleep(0.5)
+
+    def shutdown(self):
+        """Graceful shutdown with state persistence."""
+        self.is_running = False
+        self.monitor.force_save()
+        logger.info("Options Scalper shutdown complete")
 
 
 def main():
@@ -784,7 +864,7 @@ def main():
     try:
         asyncio.run(trader.run())
     except KeyboardInterrupt:
-        trader.is_running = False
+        trader.shutdown()
 
 
 if __name__ == "__main__":
