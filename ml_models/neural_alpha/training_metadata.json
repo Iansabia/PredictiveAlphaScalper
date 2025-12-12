@@ -1,0 +1,37 @@
+{
+  "trained_at": "2025-12-12T01:36:24.049575",
+  "device": "mps",
+  "symbols_trained": [
+    "BTC/USD",
+    "ETH/USD",
+    "SOL/USD",
+    "XRP/USD",
+    "DOGE/USD",
+    "SPY",
+    "QQQ",
+    "IWM",
+    "NVDA",
+    "TSLA"
+  ],
+  "total_bars": 280525,
+  "models": {
+    "ofi_predictor": "ofi_predictor.pth",
+    "lob_transformer": "lob_transformer.pth",
+    "ppo_agent": "ppo_position_sizer.zip"
+  },
+  "features": {
+    "ofi": [
+      "returns",
+      "volume_imbalance",
+      "vol_5",
+      "vol_20",
+      "vol_ratio",
+      "mom_5",
+      "mom_20",
+      "rsi_proxy",
+      "spread_proxy",
+      "cum_ofi"
+    ],
+    "lob": "40-dim synthetic LOB from OHLC"
+  }
+}

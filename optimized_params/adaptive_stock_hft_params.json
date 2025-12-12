@@ -1,15 +1,37 @@
 {
   "strategy_type": "stock_hft",
-  "saved_at": "2025-12-11T19:10:13.736107",
-  "min_hold_seconds": 10,
+  "saved_at": "2025-12-12T13:53:19.786717",
+  "min_hold_seconds": 5,
   "min_trade_interval_seconds": 10,
-  "update_reason": "initial",
-  "update_history": [],
+  "update_reason": "Zero errors for 50 trades",
+  "update_history": [
+    {
+      "timestamp": "2025-12-12T10:44:38.772894",
+      "param": "min_hold_seconds",
+      "old_value": 10,
+      "new_value": 8,
+      "reason": "Zero errors for 50 trades"
+    },
+    {
+      "timestamp": "2025-12-12T10:44:38.920299",
+      "param": "min_hold_seconds",
+      "old_value": 8,
+      "new_value": 6,
+      "reason": "Zero errors for 50 trades"
+    },
+    {
+      "timestamp": "2025-12-12T10:44:39.365216",
+      "param": "min_hold_seconds",
+      "old_value": 6,
+      "new_value": 5,
+      "reason": "Zero errors for 50 trades"
+    }
+  ],
   "stats_summary": {
-    "total_trades": 0,
+    "total_trades": 9,
     "error_rate": 0.0,
-    "win_rate": 0.0,
-    "timeout_rate": 0.0,
-    "total_pnl": 0.0
+    "win_rate": 0.5555555555555556,
+    "timeout_rate": 0.7777777777777778,
+    "total_pnl": 1.1450000000004934
   }
 }

@@ -22,6 +22,13 @@ Author: PredictiveAlpha Team
 
 import sys
 import os
+
+# CRITICAL: Set PyTorch threading before any other imports
+# Prevents segfaults on macOS with asyncio
+os.environ['OMP_NUM_THREADS'] = '1'
+os.environ['MKL_NUM_THREADS'] = '1'
+os.environ['PYTORCH_MPS_FALLBACK_POLICY'] = 'error'
+
 import asyncio
 import time
 from datetime import datetime, timedelta
@@ -37,16 +44,19 @@ from dotenv import load_dotenv
 
 from src.alpha_trader.ui import TerminalDashboard
 from src.alpha_trader.adaptive_monitor import AdaptiveMonitor, StrategyType, TradeOutcome
-from src.config.universe import CRYPTO
+from src.alpha_trader.ml_adaptive_engine import MLAdaptiveEngine, PerAssetMLManager, MarketFeatures, TradeRecord, MarketRegime
+from src.alpha_trader.neural_alpha_engine import create_neural_alpha_engine, NeuralSignal
+from src.alpha_trader.news_client import AlpacaNewsClient
+from src.config.universe import CRYPTO, CRYPTO_SWING
 
 import pandas as pd
 import numpy as np
 
 from alpaca.trading.client import TradingClient
-from alpaca.trading.requests import MarketOrderRequest
+from alpaca.trading.requests import MarketOrderRequest, LimitOrderRequest
 from alpaca.trading.enums import OrderSide, TimeInForce
 from alpaca.data.historical import CryptoHistoricalDataClient
-from alpaca.data.requests import CryptoBarsRequest
+from alpaca.data.requests import CryptoBarsRequest, CryptoLatestQuoteRequest
 from alpaca.data.timeframe import TimeFrame
 
 load_dotenv()
@@ -75,24 +85,25 @@ OPTIMIZED = load_optimized_params()
 # CONFIGURATION - Bayesian Optimized for Swing Trading
 # ============================================================================
 
-SYMBOLS = CRYPTO[:5]
+# Use the optimized CRYPTO_SWING universe
+SYMBOLS = CRYPTO_SWING
 
 CONFIG = {
-    # Exit Parameters - OPTIMIZED via Bayesian Optimization
-    'base_target': OPTIMIZED.get('take_profit', 0.0588),      # 5.88% target
-    'base_stop': OPTIMIZED.get('stop_loss', 0.0308),          # 3.08% stop
+    # Exit Parameters - OPTIMIZED via Differential Evolution (PF: 2.99, WR: 79.3%)
+    'base_target': OPTIMIZED.get('take_profit', 0.06),        # 6.0% target (optimized: 5.997%)
+    'base_stop': OPTIMIZED.get('stop_loss', 0.045),           # 4.5% stop (optimized: 4.49%)
     'trail_activation': 0.02,                                  # Activate trailing at 2%
-    'trail_distance': OPTIMIZED.get('trailing_pct', 0.03),    # 3% trailing distance
+    'trail_distance': OPTIMIZED.get('trailing_pct', 0.014),   # 1.4% trailing (optimized: 1.36%)
     'max_hours': 72,                                           # Max hold time: 3 days
 
-    # Entry Filters - OPTIMIZED
-    'signal_threshold': OPTIMIZED.get('signal_threshold', 0.30),
-    'rsi_oversold': OPTIMIZED.get('rsi_oversold', 32.5),
-    'rsi_overbought': OPTIMIZED.get('rsi_overbought', 65.2),
+    # Entry Filters - OPTIMIZED via Differential Evolution
+    'signal_threshold': OPTIMIZED.get('signal_threshold', 0.378),  # Optimized: 0.378
+    'rsi_oversold': OPTIMIZED.get('rsi_oversold', 26.6),           # Optimized: 26.56
+    'rsi_overbought': OPTIMIZED.get('rsi_overbought', 70.7),       # Optimized: 70.74
     'min_volume_ratio': 1.3,
     'min_macd_hist': 0.0,
-    'macd_weight': OPTIMIZED.get('macd_weight', 0.436),
-    'bb_weight': OPTIMIZED.get('bb_weight', 0.297),
+    'macd_weight': OPTIMIZED.get('macd_weight', 0.215),            # Optimized: 0.2145
+    'bb_weight': OPTIMIZED.get('bb_weight', 0.256),                # Optimized: 0.2559
 
     # Risk Management
     'max_positions': 5,
@@ -196,11 +207,37 @@ class LiveCryptoSwingTrader:
         self.cooldowns: Dict[str, datetime] = {}
         self.is_running = True
 
-        # Adaptive Monitor for self-tuning
+        # Adaptive Monitor for self-tuning (rule-based)
         self.monitor = AdaptiveMonitor(
             strategy_type=StrategyType.CRYPTO_SWING,
             report_interval_minutes=30
         )
+
+        # ML Adaptive Engine (gradient boosting for real-time learning)
+        # Per-asset ML: Each crypto gets its own model for personalized adaptation
+        self.ml_engine = PerAssetMLManager(
+            symbols=SYMBOLS,
+            strategy_name="crypto_swing",
+            min_samples_to_train=30,
+            retrain_interval=50
+        )
+
+        # Neural Alpha Engine (deep learning ensemble - VAR-NN, LOB Transformer, ADDM)
+        # Note: Use "cpu" for stability - MPS can cause segfaults with asyncio
+        self.neural_engine = create_neural_alpha_engine(
+            strategy_name="crypto_swing",
+            device="cpu"
+        )
+
+        # News Client for FinBERT sentiment (Alpaca News API)
+        self.news_client = AlpacaNewsClient(cache_ttl_seconds=300)  # 5 min cache for crypto
+
+        # OFI feature buffer for Neural Alpha Engine
+        self.ofi_feature_buffer: Dict[str, list] = {s: [] for s in SYMBOLS}
+
+        # Track features at entry for ML learning
+        self.entry_features: Dict[str, MarketFeatures] = {}
+        self.position_ml_params: Dict[str, any] = {}
 
         # Connect monitor to dashboard
         self.dashboard.set_monitor(self.monitor)
@@ -400,11 +437,101 @@ class LiveCryptoSwingTrader:
             return None  # Volume too low
         reasons.append(f"Vol={mtf.volume_ratio_1h:.1f}x")
 
+        # ======== UNIFIED ML DECISION ========
+        # ML FEATURE CALCULATION - Build feature vector for ML models
+        features = self.ml_engine.calculate_features(
+            symbol=symbol,
+            current_price=mtf.price,
+            ofi=0.0,  # Swing trading doesn't use real-time OFI
+            z_score=0.0,  # Not applicable for swing
+            bid=mtf.price * 0.999,  # Approximate bid
+            ask=mtf.price * 1.001,  # Approximate ask
+            volume=float(mtf.volume_ratio_1h * 1000000)  # Volume estimate
+        )
+
+        # UNIFIED ML DECISION - swing mode (only ML quality filter, not HFT filters)
+        should_trade, filter_reason, ml_params = self.ml_engine.should_trade(
+            features=features,
+            mid_price=mtf.price,
+            apply_hft_filters=False  # Swing mode - only ML quality filter
+        )
+
+        # Store entry features for later trade recording
+        self.entry_features[symbol] = features
+        self.position_ml_params[symbol] = ml_params
+
+        # Update dashboard with ML adaptation in real-time
+        # Pass filter_reason so stats track the UNIFIED decision
+        self.dashboard.update_ml_adaptation(
+            symbol,
+            adapted_params=ml_params,
+            base_tp=CONFIG['base_target'],
+            base_sl=CONFIG['base_stop'],
+            final_decision=filter_reason  # 'passed', 'ml_skip', etc.
+        )
+
+        # CHECK UNIFIED ML DECISION
+        if not should_trade:
+            logger.info(f"{symbol}: ML FILTER - {filter_reason}")
+            return None
+
         # Determine signal strength
         if mtf.rsi_4h < 35 and mtf.trend_daily == TrendDirection.UP:
             strength = SignalStrength.STRONG
         else:
             strength = SignalStrength.MODERATE
+
+        # ======== NEURAL ALPHA ENGINE INTEGRATION ========
+        # Build OFI features from multi-timeframe data
+        ofi_features = np.array([[
+            mtf.rsi_1h / 100.0,  # Normalized RSI
+            mtf.macd_hist_1h,
+            mtf.volume_ratio_1h,
+            1.0 if mtf.trend_daily == TrendDirection.UP else (-1.0 if mtf.trend_daily == TrendDirection.DOWN else 0.0),
+            mtf.rsi_4h / 100.0 if mtf.rsi_4h else 0.5
+        ]])
+
+        # Add to buffer
+        if symbol not in self.ofi_feature_buffer:
+            self.ofi_feature_buffer[symbol] = []
+        self.ofi_feature_buffer[symbol].append(ofi_features.flatten())
+        if len(self.ofi_feature_buffer[symbol]) > 50:
+            self.ofi_feature_buffer[symbol] = self.ofi_feature_buffer[symbol][-50:]
+
+        # Get neural prediction if we have enough data
+        neural_signal = None
+        if len(self.ofi_feature_buffer[symbol]) >= 10:
+            ofi_history = np.array(self.ofi_feature_buffer[symbol])
+
+            # Fetch crypto news headlines for FinBERT sentiment
+            headlines = self.news_client.get_headlines([symbol], limit=5, hours_back=12)
+
+            neural_signal = self.neural_engine.predict(
+                symbol=symbol,
+                ofi_features=ofi_history,
+                sentiment_headlines=headlines,
+                current_price=mtf.price
+            )
+
+            # Update dashboard with neural signal for visualization
+            if neural_signal:
+                self.dashboard.update_neural_signal(
+                    symbol,
+                    neural_signal=neural_signal,
+                    lob_imbalance=0.0,  # Swing uses OFI, not raw LOB
+                    drift_detected=neural_signal.drift_severity.value in ['moderate', 'severe'] if hasattr(neural_signal.drift_severity, 'value') else False,
+                    drift_severity=0.7 if hasattr(neural_signal.drift_severity, 'value') and neural_signal.drift_severity.value == 'severe' else 0.3
+                )
+
+            # Neural Alpha can veto trade if drift detected or low confidence
+            if neural_signal.recommended_action == 'skip':
+                logger.debug(f"{symbol}: Neural Alpha SKIP (conf={neural_signal.confidence:.2f}, drift={neural_signal.drift_severity.value})")
+                return None
+
+            # Log strong neural signals
+            if neural_signal.confidence > 0.6:
+                logger.info(f"{symbol}: Neural Alpha confirms (conf={neural_signal.confidence:.2f}, agree={neural_signal.model_agreement:.2%})")
+                reasons.append(f"NeuralConf={neural_signal.confidence:.0%}")
 
         # Calculate dynamic TP/SL based on conditions
         target_pct = CONFIG['base_target']
@@ -415,6 +542,11 @@ class LiveCryptoSwingTrader:
             target_pct *= 1.2  # Bigger target for strong signals
         elif mtf.trend_daily == TrendDirection.SIDEWAYS:
             target_pct *= 0.8  # Smaller target in sideways markets
+
+        # Use Neural Alpha risk params if high confidence
+        if neural_signal and neural_signal.confidence > 0.7:
+            target_pct = min(target_pct, neural_signal.take_profit)
+            stop_pct = min(stop_pct, neural_signal.stop_loss)
 
         return SwingSignal(
             symbol=symbol,
@@ -443,7 +575,12 @@ class LiveCryptoSwingTrader:
     # ========================================================================
 
     def enter_position(self, signal: SwingSignal) -> bool:
-        """Execute entry order with proper tracking."""
+        """Execute entry order with smart limit orders for better fills.
+
+        Uses limit orders at mid-price to save on spread costs. For crypto swing
+        trading with 6%+ targets, waiting for a limit fill is acceptable and
+        saves ~0.1-0.2% per trade on spread costs.
+        """
         qty = CONFIG['position_size_usd'] / signal.price
         qty = round(qty, 6)
 
@@ -454,35 +591,70 @@ class LiveCryptoSwingTrader:
         self.monitor.record_order_submitted(signal.symbol)
 
         try:
-            req = MarketOrderRequest(
+            # SMART LIMIT ORDER: Fetch current bid/ask and place at mid-price
+            # This saves ~0.1-0.2% on spread costs per trade
+            try:
+                quote_req = CryptoLatestQuoteRequest(symbol_or_symbols=signal.symbol)
+                quote = self.data_client.get_crypto_latest_quote(quote_req)
+                q = quote[signal.symbol]
+                mid_price = (q.bid_price + q.ask_price) / 2
+                limit_price = round(mid_price, 2)  # Round to cents
+                logger.info(f"{signal.symbol} Quote: bid={q.bid_price:.2f}, ask={q.ask_price:.2f}, mid={mid_price:.2f}")
+            except Exception as e:
+                # Fallback to signal price if quote fetch fails
+                logger.warning(f"Quote fetch failed for {signal.symbol}, using signal price: {e}")
+                limit_price = signal.price
+
+            # Use limit order at mid-price (GTC for swing trades)
+            req = LimitOrderRequest(
                 symbol=api_symbol,
                 qty=qty,
                 side=OrderSide.BUY,
-                time_in_force=TimeInForce.GTC
+                time_in_force=TimeInForce.GTC,
+                limit_price=limit_price
             )
-            self.trading_client.submit_order(req)
+            order = self.trading_client.submit_order(req)
+
+            self.dashboard.log(f"LIMIT ORDER @ {limit_price:.2f} (spread savings)")
+
+            # Get actual fill price from order, fallback to limit price
+            actual_entry_price = limit_price
+            if order and hasattr(order, 'filled_avg_price') and order.filled_avg_price:
+                actual_entry_price = float(order.filled_avg_price)
+            elif order and hasattr(order, 'id'):
+                # Poll for fill price (limit orders may not fill immediately)
+                import time
+                for _ in range(5):
+                    time.sleep(0.5)
+                    try:
+                        updated_order = self.trading_client.get_order_by_id(order.id)
+                        if updated_order and hasattr(updated_order, 'filled_avg_price') and updated_order.filled_avg_price:
+                            actual_entry_price = float(updated_order.filled_avg_price)
+                            break
+                    except:
+                        pass
 
             # Record position opened
             self.monitor.record_position_opened(signal.symbol)
 
             self.positions[signal.symbol] = Position(
                 symbol=signal.symbol,
-                entry_price=signal.price,
+                entry_price=actual_entry_price,
                 quantity=qty,
                 side='long',
                 entry_time=datetime.now(),
-                current_price=signal.price,
-                highest_price=signal.price,
+                current_price=actual_entry_price,
+                highest_price=actual_entry_price,
                 api_symbol=api_symbol
             )
 
             # Set cooldown
             self.cooldowns[signal.symbol] = datetime.now() + timedelta(hours=CONFIG['cooldown_hours'])
 
-            self.dashboard.update_position(signal.symbol, qty, signal.price, signal.price, 'LONG')
-            self.dashboard.log(f"OPEN {signal.symbol} | {signal.entry_reason}")
+            self.dashboard.update_position(signal.symbol, qty, actual_entry_price, actual_entry_price, 'LONG')
+            self.dashboard.log(f"OPEN {signal.symbol} @ ${actual_entry_price:.2f} | {signal.entry_reason}")
 
-            logger.info(f"Entered {signal.symbol} @ {signal.price} | {signal.entry_reason}")
+            logger.info(f"Entered {signal.symbol} @ ${actual_entry_price:.2f} | {signal.entry_reason}")
             return True
 
         except Exception as e:
@@ -492,8 +664,9 @@ class LiveCryptoSwingTrader:
 
     def manage_position(self, symbol: str, current_price: float):
         """
-        Manage open position with:
-        - Dynamic TP/SL
+        ML-Adaptive position management with:
+        - ML-predicted TP/SL based on signal quality and market regime
+        - Fallback to config-based levels
         - Trailing stop after activation
         - Time-based exit
         """
@@ -510,20 +683,33 @@ class LiveCryptoSwingTrader:
 
         self.dashboard.update_position(symbol, pos.quantity, pos.entry_price, current_price, 'LONG')
 
+        # Get ML-adapted parameters if available
+        ml_params = self.position_ml_params.get(symbol)
+        if ml_params:
+            target_pct = ml_params.take_profit
+            stop_pct = ml_params.stop_loss
+            trail_activation = ml_params.trailing_activation if hasattr(ml_params, 'trailing_activation') else CONFIG['trail_activation']
+            trail_distance = ml_params.trailing_pct if hasattr(ml_params, 'trailing_pct') else CONFIG['trail_distance']
+        else:
+            target_pct = CONFIG['base_target']
+            stop_pct = CONFIG['base_stop']
+            trail_activation = CONFIG['trail_activation']
+            trail_distance = CONFIG['trail_distance']
+
         exit_reason = None
 
         # 1. TAKE PROFIT
-        if pnl_pct >= CONFIG['base_target']:
+        if pnl_pct >= target_pct:
             exit_reason = f"TP +{pnl_pct:.2%}"
 
         # 2. STOP LOSS
-        elif pnl_pct <= -CONFIG['base_stop']:
+        elif pnl_pct <= -stop_pct:
             exit_reason = f"SL {pnl_pct:.2%}"
 
         # 3. TRAILING STOP (after activation threshold)
-        elif pnl_pct >= CONFIG['trail_activation']:
+        elif pnl_pct >= trail_activation:
             drawdown = (pos.highest_price - current_price) / pos.highest_price
-            if drawdown >= CONFIG['trail_distance']:
+            if drawdown >= trail_distance:
                 exit_reason = f"TRAIL +{pnl_pct:.2%}"
 
         # 4. TIME-BASED EXIT
@@ -539,9 +725,7 @@ class LiveCryptoSwingTrader:
         if not pos:
             return
 
-        # Calculate P&L and hold time
-        pnl = pos.pnl
-        pnl_pct = (pos.current_price - pos.entry_price) / pos.entry_price if pos.entry_price > 0 else 0
+        # Calculate hold time
         hold_time = (datetime.now() - pos.entry_time).total_seconds()
 
         # Extract exit type from reason string
@@ -555,6 +739,42 @@ class LiveCryptoSwingTrader:
 
         api_symbol = pos.api_symbol or symbol.replace("/", "")
 
+        # Log estimated P&L BEFORE close
+        est_pnl = pos.pnl
+        logger.info(f"CLOSING {symbol}: Est P&L ${est_pnl:.2f} | Reason: {reason}")
+
+        # CLOSE FIRST to get actual fill price
+        actual_exit_price = pos.current_price  # fallback
+        try:
+            close_order = self.trading_client.close_position(api_symbol)
+            # Extract actual fill price from order
+            if close_order and hasattr(close_order, 'filled_avg_price') and close_order.filled_avg_price:
+                actual_exit_price = float(close_order.filled_avg_price)
+                logger.info(f"ACTUAL FILL: {symbol} @ ${actual_exit_price:.4f} (Est: ${pos.current_price:.4f})")
+            elif close_order and hasattr(close_order, 'id'):
+                # Poll for fill price (market orders should fill quickly)
+                import time
+                for _ in range(5):
+                    time.sleep(0.2)
+                    try:
+                        updated_order = self.trading_client.get_order_by_id(close_order.id)
+                        if updated_order and hasattr(updated_order, 'filled_avg_price') and updated_order.filled_avg_price:
+                            actual_exit_price = float(updated_order.filled_avg_price)
+                            logger.info(f"ACTUAL FILL: {symbol} @ ${actual_exit_price:.4f} (Est: ${pos.current_price:.4f})")
+                            break
+                    except:
+                        pass
+        except Exception as e:
+            logger.error(f"Close failed {symbol}: {e}")
+
+        # Recalculate P&L with ACTUAL fill price (crypto is always long)
+        pnl = (actual_exit_price - pos.entry_price) * pos.qty
+        pnl_pct = (actual_exit_price - pos.entry_price) / pos.entry_price if pos.entry_price > 0 else 0
+
+        # Update position with actual values
+        pos.current_price = actual_exit_price
+        pos.pnl = pnl
+
         # Record trade outcome for adaptive monitoring
         outcome = TradeOutcome(
             trade_id=f"{symbol}_{pos.entry_time.timestamp()}",
@@ -563,7 +783,7 @@ class LiveCryptoSwingTrader:
             entry_time=pos.entry_time,
             exit_time=datetime.now(),
             entry_price=pos.entry_price,
-            exit_price=pos.current_price,
+            exit_price=actual_exit_price,
             pnl=pnl,
             pnl_pct=pnl_pct,
             exit_reason=exit_type,
@@ -572,26 +792,71 @@ class LiveCryptoSwingTrader:
         )
         self.monitor.record_trade_outcome(outcome)
 
-        try:
-            self.trading_client.close_position(api_symbol)
-            logger.info(f"Closed {symbol} | {reason} | P&L: ${pnl:.2f}")
+        # Record trade for ML learning (gradient boosting)
+        entry_features = self.entry_features.get(symbol)
+        ml_params = self.position_ml_params.get(symbol)
+        ml_trade = TradeRecord(
+            trade_id=f"{symbol}_{datetime.now().strftime('%Y%m%d%H%M%S')}",
+            symbol=symbol,
+            entry_time=pos.entry_time,
+            exit_time=datetime.now(),
+            entry_price=pos.entry_price,
+            exit_price=actual_exit_price,
+            pnl=pnl,
+            pnl_pct=pnl_pct,
+            exit_reason=exit_type,
+            hold_time_seconds=hold_time,
+            features_at_entry=entry_features,
+            take_profit_used=ml_params.take_profit if ml_params else CONFIG['base_target'],
+            stop_loss_used=ml_params.stop_loss if ml_params else CONFIG['base_stop'],
+            z_score_at_entry=entry_features.ofi_zscore if entry_features else 0.0
+        )
+        self.ml_engine.record_trade(ml_trade)
 
-        except Exception as e:
-            logger.error(f"Close failed {symbol}: {e}")
+        # Update dashboard with per-asset ML stats
+        all_summaries = self.ml_engine.get_asset_summary()
+        asset_data = all_summaries.get('assets', {}).get(symbol, {})
+        self.dashboard.update_per_asset_ml(symbol, {
+            'asset_win_rate': asset_data.get('win_rate', 0),
+            'asset_trades': asset_data.get('trades', 0),
+            'asset_model_trained': asset_data.get('is_trained', False)
+        })
+
+        # Clean up entry tracking
+        if symbol in self.entry_features:
+            del self.entry_features[symbol]
+        if symbol in self.position_ml_params:
+            del self.position_ml_params[symbol]
 
         # Cleanup local state regardless
         if symbol in self.positions:
             del self.positions[symbol]
         self.dashboard.update_position(symbol, 0, 0, 0, "")
-        self.dashboard.log(f"{reason} {symbol}")
+        self.dashboard.log(f"{reason} {symbol} | P&L: ${pnl:.2f}")
+
+        # Record trade for dashboard P&L and performance metrics
+        self.dashboard.record_trade(symbol, pnl, exit_type)
 
     # ========================================================================
     # POSITION SYNCHRONIZATION
     # ========================================================================
 
     def sync_positions(self):
-        """Sync local position state with Alpaca."""
+        """Sync local position state and account data with Alpaca."""
         try:
+            # Sync account data for dashboard P&L display
+            account = self.trading_client.get_account()
+            if account:
+                equity = float(account.equity)
+                last_equity = float(account.last_equity)
+                daily_pnl = equity - last_equity
+                daily_pnl_pct = (daily_pnl / last_equity * 100) if last_equity > 0 else 0.0
+                self.dashboard.sync_account(
+                    equity=equity,
+                    daily_pnl=daily_pnl,
+                    daily_pnl_pct=daily_pnl_pct
+                )
+
             alpaca_positions = self.trading_client.get_all_positions()
 
             current_symbols = []
@@ -675,6 +940,10 @@ class LiveCryptoSwingTrader:
                         mtf = self.analyze_symbol(symbol)
                         if not mtf:
                             continue
+
+                        # Update virtual trades for ML learning from skipped signals
+                        # This allows ML to learn "what would have happened" if we traded
+                        self.ml_engine.update_virtual_trades(symbol, mtf.price)
 
                         # Manage existing positions
                         if symbol in self.positions:

@@ -18,6 +18,13 @@ Author: PredictiveAlpha Team
 
 import sys
 import os
+
+# CRITICAL: Set PyTorch threading before any other imports
+# Prevents segfaults on macOS with asyncio
+os.environ['OMP_NUM_THREADS'] = '1'
+os.environ['MKL_NUM_THREADS'] = '1'
+os.environ['PYTORCH_MPS_FALLBACK_POLICY'] = 'error'
+
 import asyncio
 import signal
 import numpy as np
@@ -38,6 +45,8 @@ from src.alpha_trader.execution import AsyncExecutor
 from src.alpha_trader.stream import DataStream
 from src.alpha_trader.ui import TerminalDashboard
 from src.alpha_trader.adaptive_monitor import AdaptiveMonitor, StrategyType, TradeOutcome
+from src.alpha_trader.ml_adaptive_engine import MLAdaptiveEngine, PerAssetMLManager, MarketFeatures, TradeRecord, MarketRegime, STRATEGY_DEFAULTS
+from src.alpha_trader.neural_alpha_engine import create_neural_alpha_engine, NeuralSignal
 from src.config.universe import STOCKS
 
 from alpaca.trading.enums import OrderSide, TimeInForce
@@ -72,8 +81,9 @@ OPTIMIZED = load_optimized_params()
 # CONFIGURATION - Bayesian Optimized Parameters
 # ============================================================================
 
-# NOTE: Sliced to Top 10 to avoid Alpaca Free Plan API limits (405 error).
-SYMBOLS = STOCKS[:10]
+# NOTE: Sliced to Top 5 to avoid Alpaca Free Plan API limits (429 rate limit).
+# If running multiple algos simultaneously, reduce further.
+SYMBOLS = STOCKS[:5]
 MAX_POSITIONS = 5
 TARGET_RISK_PER_TRADE = 50.0
 MAX_POSITION_USD = 5000.0
@@ -118,6 +128,7 @@ class Position:
     unrealized_pnl: float = 0.0
     highest_price: float = 0.0
     lowest_price: float = float('inf')
+    entry_z_score: float = 0.0  # Z-score at entry for mean reversion exit
 
     def __post_init__(self):
         if self.highest_price == 0.0:
@@ -170,6 +181,7 @@ class AsyncQuantHFT:
         self.order_flow_history: Dict[str, Deque[float]] = {s: deque(maxlen=OFI_WINDOW) for s in SYMBOLS}
         self.price_history: Dict[str, Deque[float]] = {s: deque(maxlen=200) for s in SYMBOLS}
         self.spread_history: Dict[str, Deque[float]] = {s: deque(maxlen=50) for s in SYMBOLS}
+        self.volume_history: Dict[str, Deque[float]] = {s: deque(maxlen=100) for s in SYMBOLS}
 
         # Volatility tracking
         self.volatility_atr: Dict[str, float] = {s: 2.0 for s in SYMBOLS}
@@ -179,10 +191,30 @@ class AsyncQuantHFT:
         self.last_trade_time: Dict[str, datetime] = {}
         self.min_trade_interval = timedelta(seconds=10)
 
-        # Adaptive Monitor for self-tuning
+        # Adaptive Monitor for self-tuning (rule-based)
         self.monitor = AdaptiveMonitor(
             strategy_type=StrategyType.STOCK_HFT,
             report_interval_minutes=30
+        )
+
+        # ML Adaptive Engine (gradient boosting for real-time learning)
+        # Per-asset ML: Each stock gets its own model for personalized adaptation
+        self.ml_engine = PerAssetMLManager(
+            symbols=SYMBOLS,
+            strategy_name="stock_hft",
+            min_samples_to_train=50,
+            retrain_interval=100
+        )
+
+        # Track features at entry for ML learning
+        self.entry_features: Dict[str, MarketFeatures] = {}
+        self.position_ml_params: Dict[str, any] = {}
+
+        # Neural Alpha Engine (VAR-NN, LOBTransformer, PPO, FinBERT - all enabled by default)
+        # Note: Use "cpu" for stability - MPS can cause segfaults with asyncio
+        self.neural_engine = create_neural_alpha_engine(
+            strategy_name="stock_hft",
+            device="cpu"
         )
 
         # Connect monitor to dashboard
@@ -232,6 +264,13 @@ class AsyncQuantHFT:
 
         # Update price history
         self.price_history[symbol].append(price)
+
+        # Track volume
+        if hasattr(trade, 'size'):
+            self.volume_history[symbol].append(trade.size)
+
+        # Update virtual trades for ML learning from rejected signals
+        self.ml_engine.update_virtual_trades(symbol, price)
 
         # Calculate metrics
         state = self.market_state[symbol]
@@ -301,13 +340,14 @@ class AsyncQuantHFT:
         return (prices[-1] - prices[0]) / prices[0] * 100
 
     async def _check_entry(self, symbol: str, price: float, state: MarketState):
-        """Check for entry signals with multi-factor confirmation."""
+        """Check for entry signals with multi-factor confirmation using UNIFIED ML DECISION."""
         z_score = state.z_score
 
+        # Pre-filter: basic z-score threshold (safety guardrail)
         if abs(z_score) < Z_SCORE_THRESH:
             return
 
-        # Cooldown check (uses adaptive monitor)
+        # Cooldown check (uses adaptive monitor) - safety guardrail
         if symbol in self.last_trade_time:
             if datetime.now() - self.last_trade_time[symbol] < self.monitor.get_min_trade_interval():
                 return
@@ -316,28 +356,115 @@ class AsyncQuantHFT:
         if not quote:
             return
 
-        # Spread check - tighter for stocks
-        max_spread = self._get_max_spread_for_regime(state.volatility_regime)
-        if state.spread_bps > max_spread:
+        # ML FEATURE CALCULATION - Build feature vector for ML models
+        volume = sum(self.volume_history.get(symbol, [1])) / max(len(self.volume_history.get(symbol, [1])), 1)
+
+        features = self.ml_engine.calculate_features(
+            symbol=symbol,
+            current_price=price,
+            ofi=state.ofi,
+            z_score=state.z_score,
+            bid=state.bid,
+            ask=state.ask,
+            volume=volume
+        )
+
+        # Convert spread_bps to spread_pct for unified method (bps / 10000 = pct)
+        spread_pct = state.spread_bps / 10000.0
+
+        # Calculate SMA from price history if available
+        sma = 0.0
+        price_hist = self.price_history.get(symbol, [])
+        if len(price_hist) >= 20:
+            sma = sum(list(price_hist)[-20:]) / 20
+
+        # ============================================================
+        # UNIFIED ML DECISION - consolidates ALL filters
+        # ============================================================
+        should_trade, filter_reason, ml_params = self.ml_engine.should_trade(
+            features=features,
+            mid_price=state.mid_price,
+            spread_pct=spread_pct,
+            z_score=state.z_score,
+            momentum=state.momentum,
+            sma=sma,
+            apply_hft_filters=True  # HFT mode - apply all filters
+        )
+
+        # Store entry features for later trade recording
+        self.entry_features[symbol] = features
+        self.position_ml_params[symbol] = ml_params
+
+        # Update dashboard with ML adaptation in real-time
+        # Pass filter_reason so stats track the UNIFIED decision
+        defaults = STRATEGY_DEFAULTS.get('stock_hft', {})
+        self.dashboard.update_ml_adaptation(
+            symbol,
+            adapted_params=ml_params,
+            base_tp=defaults.get('take_profit', 0.0010),
+            base_sl=defaults.get('stop_loss', 0.0015),
+            final_decision=filter_reason  # 'passed', 'ml_skip', 'spread_filter', etc.
+        )
+
+        # CHECK UNIFIED ML DECISION
+        if not should_trade:
+            logger.info(f"{symbol}: ML FILTER - {filter_reason}")
             return
 
-        # Momentum confirmation
-        # For long: z_score > 0 AND momentum not strongly negative
-        # For short: z_score < 0 AND momentum not strongly positive
-        if z_score > Z_SCORE_THRESH:
-            if state.momentum < -1.0:  # Strong negative momentum - skip long
-                return
+        # Neural signal enhancement - use OFI history for prediction
+        neural_boost = 0.0
+        neural_signal = None
+        try:
+            ofi_data = list(self.order_flow_history[symbol])
+            if len(ofi_data) >= 10:
+                # Create a DataFrame with OFI and bid/ask for LOB features
+                ofi_slice = ofi_data[-20:] if len(ofi_data) >= 20 else ofi_data
+                df = pd.DataFrame({
+                    'ofi': ofi_slice,
+                    'bid': [state.bid] * len(ofi_slice),
+                    'ask': [state.ask] * len(ofi_slice),
+                    'close': [state.mid_price] * len(ofi_slice)
+                })
+                neural_signal = self.neural_engine.generate_signal(symbol, df)
+
+                # Update dashboard with neural signal for visualization
+                if neural_signal:
+                    self.dashboard.update_neural_signal(
+                        symbol,
+                        neural_signal=neural_signal,
+                        lob_imbalance=(state.bid - state.ask) / (state.bid + state.ask + 0.001) if state.bid and state.ask else 0,
+                        drift_detected=neural_signal.drift_severity.value in ['moderate', 'severe'] if hasattr(neural_signal.drift_severity, 'value') else False,
+                        drift_severity=0.7 if hasattr(neural_signal.drift_severity, 'value') and neural_signal.drift_severity.value == 'severe' else 0.3
+                    )
+
+                if neural_signal and neural_signal.confidence > 0.6:
+                    # Neural agrees with direction - boost confidence
+                    if neural_signal.direction > 0 and z_score > 0:
+                        neural_boost = 0.15 * neural_signal.confidence
+                    elif neural_signal.direction < 0 and z_score < 0:
+                        neural_boost = 0.15 * neural_signal.confidence
+                    # Neural strongly disagrees - skip the trade
+                    elif neural_signal.confidence > 0.75:
+                        if (neural_signal.direction < 0 and z_score > 0) or \
+                           (neural_signal.direction > 0 and z_score < 0):
+                            logger.info(f"{symbol}: NEURAL VETO - direction mismatch")
+                            return  # Neural veto
+        except Exception:
+            pass  # Neural enhancement is optional
+
+        # Determine side based on z-score direction (ML already validated thresholds)
+        if z_score > 0:
             side = OrderSide.BUY
             side_str = 'long'
-        elif z_score < -Z_SCORE_THRESH:
-            if state.momentum > 1.0:  # Strong positive momentum - skip short
-                return
+        else:
             side = OrderSide.SELL
             side_str = 'short'
-        else:
-            return
 
+        # Apply neural boost to position sizing
         qty = self._calculate_position_size(symbol, price)
+        if neural_boost > 0:
+            qty = int(qty * (1 + neural_boost))  # Increase size when neural confirms
+
         await self._enter_position(symbol, side, side_str, qty, price, z_score)
 
     # ========================================================================
@@ -357,70 +484,125 @@ class AsyncQuantHFT:
         if order:
             # Record position opened
             self.monitor.record_position_opened(symbol)
+
+            # Use actual fill price from order, fallback to stream price if not available
+            actual_entry_price = price
+            if hasattr(order, 'filled_avg_price') and order.filled_avg_price:
+                actual_entry_price = float(order.filled_avg_price)
+
             new_pos = Position(
                 symbol=symbol,
                 qty=qty,
-                entry_price=price,
+                entry_price=actual_entry_price,
                 side=side_str,
                 entry_time=datetime.now(),
-                current_price=price,
-                highest_price=price,
-                lowest_price=price
+                current_price=actual_entry_price,
+                highest_price=actual_entry_price,
+                lowest_price=actual_entry_price,
+                entry_z_score=z_score  # Store for mean reversion exit
             )
             self.positions[symbol] = new_pos
             self.last_trade_time[symbol] = datetime.now()
 
-            self.dashboard.update_position(symbol, qty, price, price, side_str.upper())
-            self.dashboard.log(f"OPEN {symbol} {side_str.upper()} @ ${price:.2f} | Z={z_score:.2f}")
+            self.dashboard.update_position(symbol, qty, actual_entry_price, actual_entry_price, side_str.upper())
+            self.dashboard.log(f"OPEN {symbol} {side_str.upper()} @ ${actual_entry_price:.2f} | Z={z_score:.2f}")
 
     async def _manage_position(self, symbol: str, current_price: float):
         """
-        Risk management with:
-        - Dynamic TP/SL based on ATR
-        - Trailing stops
-        - Time-based exit
+        HFT-Optimized Position Management System
+
+        Exit Strategy Hierarchy (in order of priority):
+        1. TAKE PROFIT - Micro targets (0.10% for stock HFT)
+        2. STOP LOSS - Tight stops (0.15%)
+        3. TRAILING STOP - Lock in profits early
+        4. SCRATCH EXIT - Exit at tiny profit after time decay starts
+        5. MEAN REVERSION - Exit if entry signal reverses
+        6. TIMEOUT - Hard exit after max hold time (120s for stocks)
+        7. BREAKEVEN - Exit at breakeven after 75% timeout
+
+        The key insight from HFT research: capture micro moves quickly,
+        don't wait for big moves that may never come.
         """
         pos = self.positions[symbol]
-        regime = self.volatility_regime.get(symbol, VolatilityRegime.NORMAL)
-        atr = self.volatility_atr.get(symbol, 2.0)
-        atr_pct = atr / pos.entry_price if pos.entry_price > 0 else 0.02
+        hold_time = (datetime.now() - pos.entry_time).total_seconds()
 
-        # Dynamic TP/SL based on regime
-        tp_mult, sl_mult, trail_mult = self._get_exit_params(regime)
+        # Get ML-adapted parameters (HFT-specific from STRATEGY_DEFAULTS)
+        ml_params = self.position_ml_params.get(symbol)
 
-        tp_pct = max(0.003, atr_pct * tp_mult)   # Min 0.3% TP
-        sl_pct = max(0.0015, atr_pct * sl_mult)  # Min 0.15% SL
-        trail_pct = max(0.001, atr_pct * trail_mult)
+        if ml_params:
+            # USE ML-PREDICTED PARAMETERS (gradient boosting optimized)
+            tp_pct = ml_params.take_profit           # ~0.10% for stock HFT
+            sl_pct = ml_params.stop_loss             # ~0.15%
+            trail_pct = ml_params.trailing_pct       # ~0.05%
+            trail_activation = ml_params.trailing_activation  # ~0.06%
+            timeout_seconds = ml_params.timeout_seconds       # ~120s
+            scratch_threshold = ml_params.scratch_threshold   # ~0.03%
+            time_decay_start = ml_params.time_decay_start     # ~60s
+        else:
+            # FALLBACK: Use STRATEGY_DEFAULTS from ML engine (single source of truth)
+            defaults = STRATEGY_DEFAULTS.get('stock_hft', {})
+            tp_pct = defaults.get('take_profit', 0.0010)
+            sl_pct = defaults.get('stop_loss', 0.0015)
+            trail_pct = defaults.get('trailing_pct', 0.0005)
+            trail_activation = defaults.get('trailing_activation', 0.0006)
+            timeout_seconds = defaults.get('timeout_seconds', 120)
+            scratch_threshold = defaults.get('scratch_threshold', 0.0003)
+            time_decay_start = timeout_seconds * 0.5
 
-        # Calculate P&L
+        # Calculate P&L percentage based on position side
         if pos.side == 'long':
             pnl_pct = (current_price - pos.entry_price) / pos.entry_price
-            drawdown_from_high = (pos.highest_price - current_price) / pos.highest_price
+            drawdown_from_high = (pos.highest_price - current_price) / pos.highest_price if pos.highest_price > 0 else 0
         else:
             pnl_pct = (pos.entry_price - current_price) / pos.entry_price
-            drawdown_from_low = (current_price - pos.lowest_price) / pos.lowest_price if pos.lowest_price > 0 else 0
+            drawdown_from_high = (current_price - pos.lowest_price) / pos.lowest_price if pos.lowest_price > 0 else 0
+
+        # Get current market state for mean reversion check
+        state = self.market_state.get(symbol)
 
         exit_reason = None
 
-        # 1. TAKE PROFIT
+        # =================================================================
+        # HFT EXIT HIERARCHY (order matters!)
+        # =================================================================
+
+        # 1. TAKE PROFIT - Hit micro target (0.10% for stocks)
         if pnl_pct >= tp_pct:
-            exit_reason = f"TP +{pnl_pct:.2%}"
+            exit_reason = f"TP +{pnl_pct:.3%}"
 
-        # 2. STOP LOSS
+        # 2. STOP LOSS - Hard stop (0.15%)
         elif pnl_pct <= -sl_pct:
-            exit_reason = f"SL {pnl_pct:.2%}"
+            exit_reason = f"SL {pnl_pct:.3%}"
 
-        # 3. TRAILING STOP
-        elif pos.side == 'long' and pnl_pct > 0.002 and drawdown_from_high > trail_pct:
-            exit_reason = f"TRAIL +{pnl_pct:.2%}"
-        elif pos.side == 'short' and pnl_pct > 0.002:
-            drawdown = drawdown_from_low if 'drawdown_from_low' in dir() else 0
-            if drawdown > trail_pct:
-                exit_reason = f"TRAIL +{pnl_pct:.2%}"
+        # 3. TRAILING STOP - Lock in profits early (activate at 0.06%)
+        elif pnl_pct >= trail_activation:
+            if drawdown_from_high >= trail_pct:
+                exit_reason = f"TRAIL +{pnl_pct:.3%}"
 
-        # 4. TIME EXIT (3 min for HFT)
-        elif (datetime.now() - pos.entry_time).total_seconds() > 180:
-            exit_reason = f"TIMEOUT {pnl_pct:.2%}"
+        # 4. SCRATCH EXIT - After time decay, take any tiny profit
+        # "If can't get the win, scratch out to avoid losses"
+        elif hold_time > time_decay_start and pnl_pct >= scratch_threshold:
+            exit_reason = f"SCRATCH +{pnl_pct:.3%}"
+
+        # 5. MEAN REVERSION EXIT - Entry signal reversed, edge is gone
+        # If we entered on a positive z-score but it's now negative, exit
+        elif state and hold_time > 10:  # Give at least 10s before checking
+            entry_z = pos.entry_z_score
+            if pos.side == 'long' and entry_z > 0 and state.z_score < -0.5:
+                # Signal flipped bearish on long position - exit regardless of P&L
+                exit_reason = f"REVERT {pnl_pct:.3%}"
+            elif pos.side == 'short' and entry_z < 0 and state.z_score > 0.5:
+                # Signal flipped bullish on short position
+                exit_reason = f"REVERT {pnl_pct:.3%}"
+
+        # 6. TIMEOUT - Hard exit after max hold (120s for stock HFT)
+        # Better to scratch/small loss than hold indefinitely
+        elif hold_time > timeout_seconds:
+            exit_reason = f"TIMEOUT {pnl_pct:.3%}"
+
+        # 7. BREAKEVEN EXIT - After 75% of timeout, exit at breakeven or better
+        elif hold_time > timeout_seconds * 0.75 and pnl_pct >= 0:
+            exit_reason = f"BREAKEVEN +{pnl_pct:.3%}"
 
         if exit_reason:
             await self._close_position(symbol, exit_reason)
@@ -431,11 +613,7 @@ class AsyncQuantHFT:
         if not pos:
             return
 
-        # Calculate P&L and hold time
-        pnl = pos.unrealized_pnl
-        pnl_pct = (pos.current_price - pos.entry_price) / pos.entry_price if pos.side == 'long' and pos.entry_price > 0 else 0
-        if pos.side == 'short' and pos.entry_price > 0:
-            pnl_pct = (pos.entry_price - pos.current_price) / pos.entry_price
+        # Calculate hold time
         hold_time = (datetime.now() - pos.entry_time).total_seconds()
 
         # Extract exit type from reason string
@@ -447,6 +625,31 @@ class AsyncQuantHFT:
         elif reason.startswith('TRAIL'):
             exit_type = 'TRAIL'
 
+        # Log estimated P&L BEFORE close
+        est_pnl = pos.unrealized_pnl
+        logger.info(f"CLOSING {symbol}: Est P&L ${est_pnl:.2f} | Reason: {reason}")
+
+        # CLOSE FIRST to get actual fill price
+        close_result = await self.executor.close_position(symbol)
+
+        # Use ACTUAL fill price if available
+        actual_exit_price = pos.current_price  # fallback
+        if close_result and close_result.get('success') and close_result.get('filled_avg_price'):
+            actual_exit_price = close_result['filled_avg_price']
+            logger.info(f"ACTUAL FILL: {symbol} @ ${actual_exit_price:.4f} (Est: ${pos.current_price:.4f})")
+
+        # Recalculate P&L with ACTUAL fill price
+        if pos.side == 'long':
+            pnl = (actual_exit_price - pos.entry_price) * pos.qty
+            pnl_pct = (actual_exit_price - pos.entry_price) / pos.entry_price if pos.entry_price > 0 else 0
+        else:
+            pnl = (pos.entry_price - actual_exit_price) * pos.qty
+            pnl_pct = (pos.entry_price - actual_exit_price) / pos.entry_price if pos.entry_price > 0 else 0
+
+        # Update position with actual values
+        pos.current_price = actual_exit_price
+        pos.unrealized_pnl = pnl
+
         # Record trade outcome for adaptive monitoring
         outcome = TradeOutcome(
             trade_id=f"{symbol}_{pos.entry_time.timestamp()}",
@@ -455,7 +658,7 @@ class AsyncQuantHFT:
             entry_time=pos.entry_time,
             exit_time=datetime.now(),
             entry_price=pos.entry_price,
-            exit_price=pos.current_price,
+            exit_price=actual_exit_price,
             pnl=pnl,
             pnl_pct=pnl_pct,
             exit_reason=exit_type,
@@ -464,10 +667,48 @@ class AsyncQuantHFT:
         )
         self.monitor.record_trade_outcome(outcome)
 
-        await self.executor.close_position(symbol)
+        # Record trade for ML learning (gradient boosting)
+        entry_features = self.entry_features.get(symbol)
+        ml_params = self.position_ml_params.get(symbol)
+        ml_trade = TradeRecord(
+            trade_id=f"{symbol}_{datetime.now().strftime('%Y%m%d%H%M%S')}",
+            symbol=symbol,
+            entry_time=pos.entry_time,
+            exit_time=datetime.now(),
+            entry_price=pos.entry_price,
+            exit_price=actual_exit_price,
+            pnl=pnl,
+            pnl_pct=pnl_pct,
+            exit_reason=exit_type,
+            hold_time_seconds=hold_time,
+            features_at_entry=entry_features,
+            take_profit_used=ml_params.take_profit if ml_params else STRATEGY_DEFAULTS.get('stock_hft', {}).get('take_profit', 0.0010),
+            stop_loss_used=ml_params.stop_loss if ml_params else STRATEGY_DEFAULTS.get('stock_hft', {}).get('stop_loss', 0.0015),
+            z_score_at_entry=entry_features.ofi_zscore if entry_features and hasattr(entry_features, 'ofi_zscore') else 0.0
+        )
+        self.ml_engine.record_trade(ml_trade)
+
+        # Update dashboard with per-asset ML stats
+        all_summaries = self.ml_engine.get_asset_summary()
+        asset_data = all_summaries.get('assets', {}).get(symbol, {})
+        self.dashboard.update_per_asset_ml(symbol, {
+            'asset_win_rate': asset_data.get('win_rate', 0),
+            'asset_trades': asset_data.get('trades', 0),
+            'asset_model_trained': asset_data.get('is_trained', False)
+        })
+
+        # Clean up entry tracking
+        if symbol in self.entry_features:
+            del self.entry_features[symbol]
+        if symbol in self.position_ml_params:
+            del self.position_ml_params[symbol]
+
         del self.positions[symbol]
         self.dashboard.update_position(symbol, 0, 0, 0, "")
-        self.dashboard.log(f"{reason} {symbol}")
+        self.dashboard.log(f"{reason} {symbol} | P&L: ${pnl:.2f}")
+
+        # Record trade for dashboard P&L and performance metrics
+        self.dashboard.record_trade(symbol, pnl, exit_type)
 
     def _get_exit_params(self, regime: VolatilityRegime) -> tuple:
         """Get TP/SL multipliers based on regime."""
@@ -563,10 +804,20 @@ class AsyncQuantHFT:
             return pd.DataFrame()
 
     async def sync_positions_task(self):
-        """Background task to sync positions with Alpaca."""
+        """Background task to sync positions and account data with Alpaca."""
         while self.is_running:
             try:
                 loop = asyncio.get_event_loop()
+
+                # Sync account data for dashboard P&L display
+                account_data = await self.executor.get_account()
+                if account_data:
+                    self.dashboard.sync_account(
+                        equity=account_data['equity'],
+                        daily_pnl=account_data['daily_pnl'],
+                        daily_pnl_pct=account_data['daily_pnl_pct']
+                    )
+
                 alpaca_positions = await loop.run_in_executor(None, self.executor.client.get_all_positions)
 
                 current_symbols = []
@@ -613,7 +864,7 @@ class AsyncQuantHFT:
             except Exception as e:
                 logger.debug(f"Position sync error: {e}")
 
-            await asyncio.sleep(2)
+            await asyncio.sleep(5)  # Reduced from 2s to avoid Alpaca rate limits (429)
 
     async def initialize_prices(self):
         """Fetch initial prices for dashboard."""

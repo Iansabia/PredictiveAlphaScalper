@@ -56,6 +56,16 @@ backtest_results/
 data/
 logs/
 src/rust_core/target/
-__pycache__/
-venv/
-.env
+
+# Data caches
+data_cache/
+
+# Claude Code
+.claude/
+
+# Large model files (keep in trained_models/ for distribution)
+# ml_models/  # Uncomment to exclude ML models
+
+# Temporary files
+*.tmp
+*.bak

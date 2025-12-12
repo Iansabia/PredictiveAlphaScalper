@@ -75,7 +75,7 @@ def run_crypto(args):
     print("\n  Starting Crypto Swing Trading...")
     print("  Strategy: Mean Reversion | P(Profit): 94.9%\n")
 
-    from scripts.live_crypto_swing import main
+    from scripts.models.live_crypto_swing import main
     main()
 
 
@@ -84,7 +84,7 @@ def run_stock(args):
     print("\n  Starting Stock Swing Trading...")
     print("  Strategy: RSI Swing | P(Profit): 91.6%\n")
 
-    from scripts.live_stock_swing import main
+    from scripts.models.live_stock_swing import main
     main()
 
 
@@ -93,7 +93,7 @@ def run_quant(args):
     print("\n  Starting Quant HFT Engine...")
     print("  Strategy: Multi-Alpha | P(Profit): 96.9%\n")
 
-    from scripts.live_quant_hft import main
+    from scripts.models.live_quant_hft import main
     main()
 
 

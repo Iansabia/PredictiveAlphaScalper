@@ -1,14 +1,32 @@
 {
-  "model": "crypto_swing",
-  "optimized_at": "2025-12-11T11:33:02.177155",
+  "strategy": "crypto_swing",
+  "optimized_at": "2025-12-11T21:03:44.014810",
+  "symbols": [
+    "BTC/USD",
+    "ETH/USD",
+    "SOL/USD",
+    "AVAX/USD",
+    "LINK/USD",
+    "DOT/USD",
+    "UNI/USD",
+    "AAVE/USD",
+    "SHIB/USD",
+    "PEPE/USD"
+  ],
   "parameters": {
-    "signal_threshold": 0.3,
-    "take_profit": 0.058782513255538835,
-    "stop_loss": 0.03082188852223572,
-    "trailing_pct": 0.03,
-    "rsi_oversold": 32.54452489573181,
-    "rsi_overbought": 65.1824118376056,
-    "macd_weight": 0.4360174534954131,
-    "bb_weight": 0.2970099559513527
+    "rsi_oversold": 26.559445297874003,
+    "rsi_overbought": 70.73536699686848,
+    "take_profit": 0.059976391518092226,
+    "stop_loss": 0.044922482490799116,
+    "trailing_pct": 0.013578767229923027,
+    "signal_threshold": 0.37830875983520285,
+    "macd_weight": 0.2145097767870551,
+    "bb_weight": 0.255907861979997
+  },
+  "metrics": {
+    "profit_factor": 2.985114515559235,
+    "win_rate": 0.7931034482758621,
+    "sharpe": 41.88568799552354,
+    "total_trades": 29
   }
 }

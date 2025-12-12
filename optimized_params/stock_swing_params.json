@@ -1,12 +1,37 @@
 {
-  "model": "stock_swing",
-  "optimized_at": "2025-12-11T11:33:44.619492",
+  "strategy": "stock_swing",
+  "optimized_at": "2025-12-11T20:37:36.236361",
+  "symbols": [
+    "NVDA",
+    "AAPL",
+    "MSFT",
+    "AMZN",
+    "GOOGL",
+    "META",
+    "TSLA",
+    "AMD",
+    "AVGO",
+    "MU",
+    "INTC",
+    "QCOM",
+    "ARM",
+    "TSM",
+    "JPM"
+  ],
   "parameters": {
-    "signal_threshold": 0.5366956613903981,
-    "take_profit": 0.07122659024055988,
-    "stop_loss": 0.015,
-    "trailing_pct": 0.015425451182613587,
-    "rsi_oversold": 25.0,
-    "rsi_overbought": 71.9398896069357
+    "rsi_oversold": 28.4438733197005,
+    "rsi_overbought": 64.89942607634256,
+    "take_profit": 0.05931075302550277,
+    "stop_loss": 0.015565595205497242,
+    "trailing_pct": 0.010687997427688566,
+    "signal_threshold": 0.5764620907677054,
+    "breakout_threshold": 0.060911598947895426,
+    "min_volume_ratio": 1.207553524000299
+  },
+  "metrics": {
+    "profit_factor": 0.38751792382946276,
+    "win_rate": 0.3,
+    "sharpe": -6.265877464183108,
+    "total_trades": 10
   }
 }

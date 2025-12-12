@@ -1,12 +1,37 @@
 {
-  "model": "stock_hft",
-  "optimized_at": "2025-12-11T11:33:32.328624",
+  "strategy": "stock_hft",
+  "optimized_at": "2025-12-12T17:30:00.000000",
+  "note": "ADJUSTED - More realistic TP for 5-min window",
+  "symbols": [
+    "NVDA",
+    "AAPL",
+    "MSFT",
+    "AMZN",
+    "GOOGL",
+    "META",
+    "TSLA",
+    "AMD",
+    "AVGO",
+    "MU"
+  ],
   "parameters": {
-    "signal_threshold": 0.4621846093581788,
-    "take_profit": 0.006903433470919768,
-    "stop_loss": 0.0021996423816802884,
-    "trailing_pct": 0.0029866521812289873,
-    "ofi_threshold": 2.363485885195791,
-    "momentum_weight": 0.31608070385508585
+    "ofi_threshold": 3.4,
+    "z_score_thresh": 1.5,
+    "signal_threshold": 0.47,
+    "momentum_weight": 0.17,
+    "take_profit": 0.005,
+    "stop_loss": 0.003,
+    "trailing_pct": 0.002
+  },
+  "metrics": {
+    "profit_factor": 1.1095728108307186,
+    "win_rate": 0.5459940652818991,
+    "sharpe": 11.217897266259905,
+    "total_trades": 1348
+  },
+  "rationale": {
+    "take_profit": "0.5% achievable in 5 mins for liquid stocks",
+    "stop_loss": "0.3% keeps 1.67:1 reward/risk ratio",
+    "trailing_pct": "0.2% trail for momentum runners"
   }
 }

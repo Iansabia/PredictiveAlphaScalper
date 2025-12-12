@@ -1,15 +1,17 @@
 """
-RICH-BASED TERMINAL DASHBOARD v4.0
-==================================
+RICH-BASED TERMINAL DASHBOARD v5.0 - NEURAL ALPHA EDITION
+==========================================================
 Professional trading dashboard with in-place updates (no scrolling).
 Uses Rich library's Live display for flicker-free rendering.
 
 Features:
 - In-place terminal updates (no screen clearing)
+- Neural Alpha Engine visualization (VAR-NN, LOB, Sentiment, RL)
 - Pattern recognition metrics (signal bars, proximity gauges)
 - Strategy-specific layouts (HFT vs Swing)
 - Win/loss streak tracking
 - AdaptiveMonitor integration
+- Real-time neural signal breakdown
 """
 
 import os
@@ -19,6 +21,7 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Any, Optional
 from collections import deque
 from enum import Enum
+from dataclasses import dataclass, field
 
 try:
     import numpy as np
@@ -33,7 +36,96 @@ from rich.table import Table
 from rich.text import Text
 from rich.console import Console, Group
 from rich.style import Style
+from rich.progress import BarColumn, Progress, TextColumn
 from rich import box
+
+
+@dataclass
+class DTEDisplayData:
+    """Container for DTE prediction display data"""
+    recommended_dte: int = 7  # 0, 7, 14, or 21
+    confidence: float = 0.0  # ML confidence
+    is_0dte_allowed: bool = False  # Safety check result
+    safety_reason: str = ""  # Why 0 DTE blocked/allowed
+    vix_level: float = 15.0  # Current VIX
+    vix_status: str = "normal"  # normal, elevated, extreme
+    using_rules: bool = False  # True if using rules fallback
+    # Performance by DTE
+    dte_0_win_rate: float = 0.0
+    dte_7_win_rate: float = 0.0
+    dte_14_win_rate: float = 0.0
+    dte_21_win_rate: float = 0.0
+    dte_0_trades: int = 0
+    dte_7_trades: int = 0
+    dte_14_trades: int = 0
+    dte_21_trades: int = 0
+    last_update: datetime = field(default_factory=datetime.now)
+
+
+@dataclass
+class CryptoAlphaDisplayData:
+    """Container for crypto alpha strategy display data"""
+    # DVOL (Crypto VIX)
+    btc_dvol: float = 50.0
+    eth_dvol: float = 50.0
+    dvol_regime: str = "normal"  # low, normal, elevated, high, extreme
+    dvol_change_1h: float = 0.0
+    dvol_change_24h: float = 0.0
+    dvol_is_spiking: bool = False
+
+    # Funding Rate Arbitrage
+    btc_funding_rate: float = 0.0  # 8h funding rate
+    eth_funding_rate: float = 0.0
+    btc_funding_apy: float = 0.0  # Annualized
+    eth_funding_apy: float = 0.0
+    arb_positions: int = 0
+    arb_total_capital: float = 0.0
+    arb_total_funding: float = 0.0
+    arb_current_apy: float = 0.0
+
+    # Volatility Surface
+    btc_atm_iv: float = 50.0
+    btc_garch_iv: float = 50.0
+    btc_iv_spread: float = 0.0
+    btc_iv_signal: str = "neutral"  # rich, cheap, neutral
+    btc_skew_25d: float = 0.0
+
+    # Position sizing multiplier from DVOL
+    dvol_size_multiplier: float = 1.0
+
+    # Safety status
+    is_safe_to_trade: bool = True
+    safety_reason: str = "OK"
+
+    last_update: datetime = field(default_factory=datetime.now)
+
+
+@dataclass
+class NeuralSignalData:
+    """Container for neural engine signal data"""
+    # VAR-NN OFI Predictor
+    ofi_prediction: float = 0.0  # -1 to 1 predicted order flow
+    ofi_confidence: float = 0.0  # 0 to 1 confidence
+
+    # LOB Transformer
+    lob_signal: float = 0.0  # -1 to 1 microstructure signal
+    lob_imbalance: float = 0.0  # bid/ask imbalance
+
+    # FinBERT Sentiment
+    sentiment_score: float = 0.0  # -1 to 1 news sentiment
+    sentiment_articles: int = 0  # number of articles analyzed
+
+    # PPO RL Agent
+    rl_action: str = "HOLD"  # BUY, SELL, HOLD
+    rl_confidence: float = 0.0  # 0 to 1
+
+    # ADDM Drift Detection
+    drift_detected: bool = False
+    drift_severity: float = 0.0  # 0 to 1
+
+    # Combined ensemble signal
+    ensemble_signal: float = 0.0  # -1 to 1 final weighted signal
+    ensemble_confidence: float = 0.0  # 0 to 1
 
 
 class StrategyType(Enum):
@@ -74,6 +166,18 @@ class TerminalDashboard:
             for s in symbols
         }
 
+        # Neural signal tracking per symbol
+        self.neural_signals: Dict[str, NeuralSignalData] = {
+            s: NeuralSignalData() for s in symbols
+        }
+
+        # Global neural engine state (for panel display)
+        self.global_neural = NeuralSignalData()
+        self.neural_history: deque = deque(maxlen=50)  # Track signal history
+
+        # Pattern recognition tracking
+        self.patterns_detected: deque = deque(maxlen=10)  # Recent patterns
+
         # Position tracking
         self.positions: Dict[str, Dict[str, Any]] = {}
 
@@ -90,6 +194,13 @@ class TerminalDashboard:
         self.largest_loss = 0.0
         self.trade_history = deque(maxlen=100)
         self.equity_curve = deque(maxlen=1000)
+
+        # Alpaca Account Sync (real account data)
+        self.account_equity = 0.0  # Current total equity from Alpaca
+        self.account_starting_equity = 0.0  # Starting equity for session
+        self.account_daily_pnl = 0.0  # Actual P&L from Alpaca
+        self.account_daily_pnl_pct = 0.0  # P&L percentage
+        self.account_last_sync = None  # Last time we synced
 
         # Streak tracking
         self.current_streak = 0  # Positive = wins, negative = losses
@@ -112,8 +223,64 @@ class TerminalDashboard:
             'win_rate_target': 50.0
         }
 
+        # Per-asset ML stats tracking
+        self.per_asset_ml_stats: Dict[str, Dict[str, Any]] = {
+            s: {
+                'trades': 0,
+                'win_rate': 0.0,
+                'pnl': 0.0,
+                'model_trained': False,
+                'last_prediction': None,
+                'confidence': 0.0
+            }
+            for s in symbols
+        }
+
+        # ML Adaptation real-time tracking (shows what the ML engine is doing)
+        self.ml_adaptations: Dict[str, Dict[str, Any]] = {
+            s: {
+                'regime': 'unknown',
+                'base_tp': 0.0,
+                'adapted_tp': 0.0,
+                'base_sl': 0.0,
+                'adapted_sl': 0.0,
+                'signal_quality': 0.0,
+                'confidence': 0.0,
+                'action': 'wait',
+                'last_update': None,
+                'adaptations_count': 0,
+                'skips_count': 0,
+                'size_reductions': 0
+            }
+            for s in symbols
+        }
+
+        # Global ML engine stats
+        self.ml_engine_stats = {
+            'total_adaptations': 0,
+            'trades_taken': 0,          # ML recommended "trade"
+            'trades_skipped': 0,        # ML recommended "skip"
+            'trades_filtered': 0,       # ML approved but blocked by other filters
+            'trades_executed': 0,       # Actually executed trades
+            'size_reductions': 0,
+            'model_retrains': 0,
+            'avg_confidence': 0.0,
+            'regime_changes': 0,
+            'last_regime': 'unknown'
+        }
+
+        # History of ML decisions for the activity panel
+        self.ml_decision_history: deque = deque(maxlen=5)
+
         # Adaptive monitor reference
         self.monitor = None
+
+        # DTE prediction display data
+        self.dte_display = DTEDisplayData()
+
+        # Crypto Alpha display data (DVOL, funding arb, vol surface)
+        self.crypto_alpha_display = CryptoAlphaDisplayData()
+        self.dte_history: deque = deque(maxlen=20)  # Recent DTE predictions
 
         # Rich console and live display
         self.console = Console()
@@ -155,6 +322,284 @@ class TerminalDashboard:
         """Attach adaptive monitor for metrics display"""
         self.monitor = monitor
 
+    def sync_account(self, equity: float, daily_pnl: float = None, daily_pnl_pct: float = None):
+        """
+        Sync account data from Alpaca for accurate P&L display.
+
+        Args:
+            equity: Current account equity from Alpaca
+            daily_pnl: Today's P&L in dollars (optional, calculated if not provided)
+            daily_pnl_pct: Today's P&L percentage (optional)
+        """
+        # Set starting equity on first sync
+        if self.account_starting_equity == 0.0:
+            self.account_starting_equity = equity
+
+        self.account_equity = equity
+        self.account_last_sync = datetime.now()
+
+        # Calculate daily P&L if not provided
+        if daily_pnl is not None:
+            self.account_daily_pnl = daily_pnl
+        else:
+            self.account_daily_pnl = equity - self.account_starting_equity
+
+        if daily_pnl_pct is not None:
+            self.account_daily_pnl_pct = daily_pnl_pct
+        elif self.account_starting_equity > 0:
+            self.account_daily_pnl_pct = (self.account_daily_pnl / self.account_starting_equity) * 100
+
+    def update_per_asset_ml(self, symbol: str, stats: Dict[str, Any]):
+        """
+        Update per-asset ML statistics for dashboard display.
+
+        Args:
+            symbol: Trading symbol
+            stats: Dict with keys: trades, win_rate, pnl, model_trained, confidence
+        """
+        if symbol in self.per_asset_ml_stats:
+            self.per_asset_ml_stats[symbol].update(stats)
+        else:
+            self.per_asset_ml_stats[symbol] = stats
+
+    def update_ml_adaptation(self, symbol: str, adapted_params, base_tp: float = 0.0,
+                             base_sl: float = 0.0, final_decision: str = None):
+        """
+        Update ML adaptation visualization in real-time.
+
+        Args:
+            symbol: Trading symbol
+            adapted_params: AdaptedParameters object from ML engine
+            base_tp: Base take profit before ML adaptation
+            base_sl: Base stop loss before ML adaptation
+            final_decision: The UNIFIED ML decision ('pass', 'skip', or filter reason like 'spread_filter')
+                           If None, uses adapted_params.recommended_action for backwards compatibility
+        """
+        if symbol not in self.ml_adaptations:
+            self.ml_adaptations[symbol] = {
+                'regime': 'unknown', 'base_tp': 0.0, 'adapted_tp': 0.0,
+                'base_sl': 0.0, 'adapted_sl': 0.0, 'signal_quality': 0.0,
+                'confidence': 0.0, 'action': 'wait', 'last_update': None,
+                'adaptations_count': 0, 'skips_count': 0, 'size_reductions': 0
+            }
+
+        adapt = self.ml_adaptations[symbol]
+
+        # Extract values from AdaptedParameters
+        if adapted_params is not None:
+            regime_str = adapted_params.regime.value if hasattr(adapted_params.regime, 'value') else str(adapted_params.regime)
+            adapt['regime'] = regime_str
+            adapt['base_tp'] = base_tp * 100  # Convert to percentage
+            adapt['adapted_tp'] = adapted_params.take_profit * 100
+            adapt['base_sl'] = base_sl * 100
+            adapt['adapted_sl'] = adapted_params.stop_loss * 100
+            adapt['signal_quality'] = adapted_params.signal_quality_score
+            adapt['confidence'] = adapted_params.confidence
+            adapt['last_update'] = datetime.now()
+            adapt['adaptations_count'] += 1
+
+            # Determine the effective action for stats tracking
+            # Use final_decision if provided (from unified should_trade()), otherwise fall back to recommended_action
+            effective_action = final_decision if final_decision else adapted_params.recommended_action
+            adapt['action'] = effective_action
+
+            # Track action stats based on UNIFIED decision
+            if effective_action == 'passed':
+                # ML approved and all filters passed - this signal will trade
+                self.ml_engine_stats['trades_taken'] += 1
+            elif effective_action == 'skip' or effective_action == 'ml_skip':
+                # ML quality filter rejected
+                adapt['skips_count'] += 1
+                self.ml_engine_stats['trades_skipped'] += 1
+            elif effective_action == 'reduce_size':
+                # ML approved but wants reduced size
+                adapt['size_reductions'] += 1
+                self.ml_engine_stats['size_reductions'] += 1
+                self.ml_engine_stats['trades_taken'] += 1  # Still counts as approved
+            elif effective_action in ('spread_filter', 'entry_filter', 'confirmation_filter'):
+                # ML filter blocked the trade
+                self.ml_engine_stats['trades_filtered'] += 1
+            else:
+                # Legacy: 'trade' from old callers without unified decision
+                self.ml_engine_stats['trades_taken'] += 1
+
+            # Update global stats
+            self.ml_engine_stats['total_adaptations'] += 1
+
+            # Track regime changes
+            if regime_str != self.ml_engine_stats['last_regime']:
+                self.ml_engine_stats['regime_changes'] += 1
+                self.ml_engine_stats['last_regime'] = regime_str
+
+            # Update average confidence (rolling average)
+            n = self.ml_engine_stats['total_adaptations']
+            old_avg = self.ml_engine_stats['avg_confidence']
+            self.ml_engine_stats['avg_confidence'] = old_avg + (adapted_params.confidence - old_avg) / n
+
+            # Add to decision history for activity log
+            tp_change = adapt['adapted_tp'] - adapt['base_tp']
+            tp_change_str = f"+{tp_change:.2f}%" if tp_change >= 0 else f"{tp_change:.2f}%"
+            decision_str = f"ML {symbol}: {regime_str} | TP {tp_change_str} | Q={adapt['signal_quality']:.0%} | {adapt['action'].upper()}"
+            self.ml_decision_history.append({
+                'time': datetime.now(),
+                'symbol': symbol,
+                'message': decision_str
+            })
+
+        # Rich Live auto-refreshes, no manual refresh needed
+
+    def record_trade_filtered(self, reason: str = ""):
+        """Record when an ML-approved signal was blocked by other filters (spread, entry, confirm)."""
+        self.ml_engine_stats['trades_filtered'] += 1
+
+    def record_trade_executed(self):
+        """Record when a trade was actually executed (order submitted to broker)."""
+        self.ml_engine_stats['trades_executed'] += 1
+
+    def update_dte_prediction(
+        self,
+        recommended_dte: int,
+        confidence: float,
+        is_0dte_allowed: bool,
+        safety_reason: str,
+        vix_level: float,
+        using_rules: bool = False,
+        dte_performance: Optional[Dict[int, Dict[str, Any]]] = None
+    ):
+        """
+        Update DTE prediction display data.
+
+        Args:
+            recommended_dte: ML-recommended DTE (0, 7, 14, 21)
+            confidence: ML confidence (0-1)
+            is_0dte_allowed: Whether 0 DTE passes safety checks
+            safety_reason: Explanation of 0 DTE safety status
+            vix_level: Current VIX level
+            using_rules: True if using rules fallback instead of ML
+            dte_performance: Dict with DTE -> {win_rate, trades} performance data
+        """
+        # Determine VIX status
+        if vix_level >= 25:
+            vix_status = "extreme"
+        elif vix_level >= 20:
+            vix_status = "elevated"
+        else:
+            vix_status = "normal"
+
+        self.dte_display.recommended_dte = recommended_dte
+        self.dte_display.confidence = confidence
+        self.dte_display.is_0dte_allowed = is_0dte_allowed
+        self.dte_display.safety_reason = safety_reason
+        self.dte_display.vix_level = vix_level
+        self.dte_display.vix_status = vix_status
+        self.dte_display.using_rules = using_rules
+        self.dte_display.last_update = datetime.now()
+
+        # Update DTE performance if provided
+        if dte_performance:
+            for dte_val, perf in dte_performance.items():
+                if dte_val == 0:
+                    self.dte_display.dte_0_win_rate = perf.get('win_rate', 0.0)
+                    self.dte_display.dte_0_trades = perf.get('trades', 0)
+                elif dte_val == 7:
+                    self.dte_display.dte_7_win_rate = perf.get('win_rate', 0.0)
+                    self.dte_display.dte_7_trades = perf.get('trades', 0)
+                elif dte_val == 14:
+                    self.dte_display.dte_14_win_rate = perf.get('win_rate', 0.0)
+                    self.dte_display.dte_14_trades = perf.get('trades', 0)
+                elif dte_val == 21:
+                    self.dte_display.dte_21_win_rate = perf.get('win_rate', 0.0)
+                    self.dte_display.dte_21_trades = perf.get('trades', 0)
+
+        # Track history for sparkline
+        self.dte_history.append({
+            'time': datetime.now(),
+            'dte': recommended_dte,
+            'confidence': confidence,
+            'vix': vix_level
+        })
+
+    def update_neural_signal(self, symbol: str, neural_signal: Optional['NeuralSignal'] = None, **kwargs):
+        """
+        Update neural engine signals for a symbol.
+
+        Can be called with:
+        1. A NeuralSignal object from the neural engine
+        2. Individual kwargs for manual updates
+
+        Args:
+            symbol: Trading symbol
+            neural_signal: Optional NeuralSignal object from neural_alpha_engine
+            **kwargs: Individual signal components to update
+        """
+        if symbol not in self.neural_signals:
+            self.neural_signals[symbol] = NeuralSignalData()
+
+        ns = self.neural_signals[symbol]
+
+        # If passed a NeuralSignal object, extract values
+        if neural_signal is not None:
+            ns.ensemble_signal = getattr(neural_signal, 'direction', 0.0)
+            ns.ensemble_confidence = getattr(neural_signal, 'confidence', 0.0)
+            ns.ofi_prediction = getattr(neural_signal, 'ofi_prediction', 0.0)
+            ns.lob_signal = getattr(neural_signal, 'lob_score', 0.0)
+            ns.sentiment_score = getattr(neural_signal, 'sentiment_score', 0.0)
+            ns.rl_confidence = getattr(neural_signal, 'position_size_pct', 0.0)
+
+            # Determine RL action from signal
+            if ns.rl_confidence > 0.3:
+                ns.rl_action = "BUY"
+            elif ns.rl_confidence < -0.3:
+                ns.rl_action = "SELL"
+            else:
+                ns.rl_action = "HOLD"
+
+        # Override with any explicit kwargs
+        for key, value in kwargs.items():
+            if hasattr(ns, key):
+                setattr(ns, key, value)
+
+        # Update global neural state (use strongest signal)
+        if abs(ns.ensemble_signal) > abs(self.global_neural.ensemble_signal):
+            self.global_neural = NeuralSignalData(
+                ofi_prediction=ns.ofi_prediction,
+                ofi_confidence=ns.ofi_confidence,
+                lob_signal=ns.lob_signal,
+                lob_imbalance=ns.lob_imbalance,
+                sentiment_score=ns.sentiment_score,
+                sentiment_articles=ns.sentiment_articles,
+                rl_action=ns.rl_action,
+                rl_confidence=ns.rl_confidence,
+                drift_detected=ns.drift_detected,
+                drift_severity=ns.drift_severity,
+                ensemble_signal=ns.ensemble_signal,
+                ensemble_confidence=ns.ensemble_confidence,
+            )
+
+        # Track history
+        self.neural_history.append({
+            'time': datetime.now(),
+            'symbol': symbol,
+            'signal': ns.ensemble_signal,
+            'confidence': ns.ensemble_confidence,
+        })
+
+    def record_pattern(self, pattern_name: str, symbol: str, strength: float = 1.0):
+        """
+        Record a detected pattern for display.
+
+        Args:
+            pattern_name: Name of the pattern (e.g., "OFI Spike", "LOB Imbalance")
+            symbol: Symbol where pattern was detected
+            strength: Pattern strength 0-1
+        """
+        self.patterns_detected.append({
+            'time': datetime.now(),
+            'pattern': pattern_name,
+            'symbol': symbol,
+            'strength': strength,
+        })
+
     def update(self, symbol: str, price: float, metric: float, metric_name: str = "METRIC", status: str = "WAITING"):
         """Update market data for a symbol"""
         if symbol in self.metrics:
@@ -170,14 +615,30 @@ class TerminalDashboard:
                 if key in self.metrics[symbol]:
                     self.metrics[symbol][key] = value
 
-    def update_position(self, symbol: str, qty: float, entry_price: float, current_price: float, side: str):
-        """Update or add a position"""
+    def update_position(self, symbol: str, qty: float, entry_price: float, current_price: float, side: str, actual_pnl: float = None, actual_pnl_pct: float = None):
+        """
+        Update or add a position.
+
+        Args:
+            actual_pnl: If provided, use this as the total P&L (from Alpaca)
+            actual_pnl_pct: If provided, use this as the P&L percentage (from Alpaca)
+        """
         if qty == 0:
             if symbol in self.positions:
                 del self.positions[symbol]
         else:
-            pnl = (current_price - entry_price) * qty if side.lower() == 'long' else (entry_price - current_price) * qty
-            pnl_pct = ((current_price / entry_price) - 1) * 100 if side.lower() == 'long' else ((entry_price / current_price) - 1) * 100
+            # Use actual P&L from Alpaca if provided, otherwise calculate
+            if actual_pnl is not None:
+                pnl = actual_pnl
+            else:
+                # For options, multiply by 100 (contract multiplier)
+                multiplier = 100 if len(str(side)) > 3 else 1  # Rough heuristic
+                pnl = (current_price - entry_price) * qty * multiplier if side.lower() in ['long', 'call', 'put'] else (entry_price - current_price) * qty * multiplier
+
+            if actual_pnl_pct is not None:
+                pnl_pct = actual_pnl_pct * 100  # Convert decimal to percentage
+            else:
+                pnl_pct = ((current_price / entry_price) - 1) * 100 if entry_price > 0 else 0
 
             self.positions[symbol] = {
                 'qty': qty,
@@ -290,12 +751,30 @@ class TerminalDashboard:
         """Render the complete dashboard layout"""
         layout = Layout()
 
-        # Main structure: header, body, footer
+        # Main structure: header, AI panels row 1, AI panels row 2, body, footer
         layout.split_column(
             Layout(name="header", size=3),
+            Layout(name="ai_panels_row1", size=7),  # Neural + ML Adaptive panels
+            Layout(name="ai_panels_row2", size=6),  # DTE panel (only for options)
             Layout(name="body"),
             Layout(name="footer", size=8)
         )
+
+        # AI panels row 1: Neural Alpha (left) | ML Adaptive Engine (right)
+        layout["ai_panels_row1"].split_row(
+            Layout(name="neural_bar", ratio=1),
+            Layout(name="ml_adaptive", ratio=1)
+        )
+
+        # AI panels row 2: DTE Selection panel for options, Crypto Alpha for crypto
+        if "OPTIONS" in self.strategy_type.upper() or "SCALP" in self.strategy_type.upper():
+            layout["ai_panels_row2"].update(self._render_dte_panel())
+        elif "CRYPTO" in self.strategy_type.upper():
+            # Show Crypto Alpha panel for crypto strategies
+            layout["ai_panels_row2"].update(self._render_crypto_alpha_panel())
+        else:
+            # Hide for other strategies
+            layout["ai_panels_row2"].visible = False
 
         # Body split: watchlist | positions + performance
         layout["body"].split_row(
@@ -310,6 +789,8 @@ class TerminalDashboard:
 
         # Render each section
         layout["header"].update(self._render_header())
+        layout["neural_bar"].update(self._render_neural_signals())  # Neural Alpha panel
+        layout["ml_adaptive"].update(self._render_ml_adaptive())    # ML Adaptive panel
         layout["watchlist"].update(self._render_watchlist())
         layout["positions"].update(self._render_positions())
         layout["performance"].update(self._render_performance())
@@ -318,7 +799,7 @@ class TerminalDashboard:
         return layout
 
     def _render_header(self) -> Panel:
-        """Render dashboard header"""
+        """Render dashboard header with Alpaca account sync"""
         now = datetime.now()
         uptime = now - self.start_time
         uptime_str = str(uptime).split('.')[0]
@@ -327,10 +808,23 @@ class TerminalDashboard:
         header.append(f" {self.title} ", style="bold white on blue")
         header.append(f" | ")
         header.append(f"{now.strftime('%H:%M:%S')}", style="cyan")
-        header.append(f" | P&L: ")
 
-        pnl_style = "bold green" if self.total_pnl >= 0 else "bold red"
-        header.append(f"${self.total_pnl:+.2f}", style=pnl_style)
+        # Use Alpaca account data if available, otherwise fall back to internal tracking
+        if self.account_equity > 0:
+            # Show actual Alpaca P&L
+            header.append(f" | Equity: ")
+            header.append(f"${self.account_equity:,.2f}", style="bold cyan")
+            header.append(f" | Day P&L: ")
+            pnl_style = "bold green" if self.account_daily_pnl >= 0 else "bold red"
+            header.append(f"${self.account_daily_pnl:+.2f}", style=pnl_style)
+            header.append(f" (")
+            header.append(f"{self.account_daily_pnl_pct:+.2f}%", style=pnl_style)
+            header.append(f")")
+        else:
+            # Fall back to internal P&L tracking
+            header.append(f" | P&L: ")
+            pnl_style = "bold green" if self.total_pnl >= 0 else "bold red"
+            header.append(f"${self.total_pnl:+.2f}", style=pnl_style)
 
         header.append(f" | Trades: {self.winning_trades + self.losing_trades}")
         header.append(f" ({self.winning_trades}W/{self.losing_trades}L)")
@@ -383,8 +877,8 @@ class TerminalDashboard:
 
         table.add_column("Vol", width=5, justify="right")
         table.add_column("Mom", width=8, justify="right")
-        table.add_column("Status", width=12)
-        table.add_column("Prox", width=5)
+        table.add_column("ML", width=9, justify="center")  # Per-asset ML stats
+        table.add_column("Status", width=10)
 
         # Sort: positions first, then by signal strength
         sorted_symbols = sorted(
@@ -449,13 +943,20 @@ class TerminalDashboard:
             else:
                 mom_str = f"[dim]{mom:+.2f}%[/]"
 
+            # Per-asset ML stats
+            ml_stats = self.per_asset_ml_stats.get(symbol, {})
+            ml_trades = ml_stats.get('trades', 0)
+            ml_wr = ml_stats.get('win_rate', 0.0)
+            ml_trained = ml_stats.get('model_trained', False)
+            if ml_trained:
+                wr_style = "green" if ml_wr >= 50 else "yellow" if ml_wr >= 40 else "red"
+                ml_str = f"[{wr_style}]{ml_wr:.0f}%[/][dim]/{ml_trades}[/]"
+            else:
+                ml_str = f"[dim]{ml_trades}/30[/]"  # Show progress to training
+
             # Status styling
             status = m['status']
             status_text = self._style_status(status)
-
-            # Entry proximity
-            prox = m.get('entry_proximity', 0)
-            prox_bar = self._proximity_bar(prox)
 
             # Highlight if has position
             sym_style = "bold cyan" if symbol in self.positions else ""
@@ -467,8 +968,8 @@ class TerminalDashboard:
                 metric_str,
                 vol_str,
                 mom_str,
-                status_text,
-                prox_bar
+                ml_str,
+                status_text
             )
 
         return Panel(table, title="Market Watchlist", box=box.ROUNDED, border_style="blue")
@@ -596,6 +1097,240 @@ class TerminalDashboard:
 
         return Panel(log_text, title="Activity Log", box=box.ROUNDED, border_style="dim")
 
+    def _render_neural_signals(self) -> Panel:
+        """Render neural alpha engine signals panel with visual bars"""
+        ns = self.global_neural
+
+        # Create a table for the neural signals
+        table = Table(box=box.SIMPLE, expand=True, show_header=False, padding=(0, 1))
+        table.add_column("Component", width=12)
+        table.add_column("Signal", width=25)
+        table.add_column("Value", width=8, justify="right")
+        table.add_column("Pattern", width=30)
+
+        # Row 1: OFI (Order Flow Imbalance) Predictor
+        ofi_bar = self._neural_bar(ns.ofi_prediction, "cyan")
+        ofi_val = f"{ns.ofi_prediction:+.2f}"
+        ofi_pattern = self._get_ofi_pattern(ns.ofi_prediction)
+        table.add_row(
+            Text("OFI-NN", style="bold cyan"),
+            ofi_bar,
+            Text(ofi_val, style="cyan"),
+            ofi_pattern
+        )
+
+        # Row 2: LOB (Limit Order Book) Transformer
+        lob_bar = self._neural_bar(ns.lob_signal, "magenta")
+        lob_val = f"{ns.lob_signal:+.2f}"
+        lob_pattern = self._get_lob_pattern(ns.lob_signal, ns.lob_imbalance)
+        table.add_row(
+            Text("LOB-LiT", style="bold magenta"),
+            lob_bar,
+            Text(lob_val, style="magenta"),
+            lob_pattern
+        )
+
+        # Row 3: FinBERT Sentiment
+        sent_bar = self._neural_bar(ns.sentiment_score, "yellow")
+        sent_val = f"{ns.sentiment_score:+.2f}"
+        sent_pattern = self._get_sentiment_pattern(ns.sentiment_score, ns.sentiment_articles)
+        table.add_row(
+            Text("FinBERT", style="bold yellow"),
+            sent_bar,
+            Text(sent_val, style="yellow"),
+            sent_pattern
+        )
+
+        # Row 4: RL Agent + Ensemble
+        rl_style = "green" if ns.rl_action == "BUY" else "red" if ns.rl_action == "SELL" else "white"
+        rl_bar = self._neural_bar(ns.rl_confidence if ns.rl_action == "BUY" else -ns.rl_confidence if ns.rl_action == "SELL" else 0, "blue")
+        rl_val = f"{ns.rl_action}"
+
+        # Ensemble signal
+        ensemble_bar = self._neural_bar(ns.ensemble_signal, "white")
+        conf_pct = int(ns.ensemble_confidence * 100)
+
+        # Build ensemble display
+        ens_text = Text()
+        ens_text.append("ENSEMBLE: ")
+        if ns.ensemble_signal > 0.3:
+            ens_text.append(f"BULLISH ", style="bold green")
+        elif ns.ensemble_signal < -0.3:
+            ens_text.append(f"BEARISH ", style="bold red")
+        else:
+            ens_text.append(f"NEUTRAL ", style="dim")
+        ens_text.append(f"({conf_pct}% conf)", style="dim")
+
+        table.add_row(
+            Text("PPO-RL", style=f"bold {rl_style}"),
+            rl_bar,
+            Text(rl_val, style=rl_style),
+            ens_text
+        )
+
+        # Add drift warning if detected
+        if ns.drift_detected:
+            drift_text = Text()
+            drift_text.append(" DRIFT DETECTED ", style="bold white on red")
+            drift_text.append(f" Severity: {ns.drift_severity*100:.0f}%", style="red")
+            table.add_row(Text(""), drift_text, Text(""), Text(""))
+
+        # Recent patterns section
+        pattern_text = Text()
+        if self.patterns_detected:
+            recent = list(self.patterns_detected)[-3:]
+            for p in recent:
+                age = (datetime.now() - p['time']).total_seconds()
+                if age < 60:
+                    strength_char = "!" * max(1, int(p['strength'] * 3))
+                    pattern_text.append(f"{p['symbol']}: ", style="cyan")
+                    pattern_text.append(f"{p['pattern']}{strength_char} ", style="bold yellow")
+
+        # Title with signal history sparkline
+        title = "Neural Alpha Engine"
+        if self.neural_history:
+            history_vals = [h['signal'] for h in list(self.neural_history)[-20:]]
+            sparkline = self._mini_sparkline(history_vals)
+            title = f"Neural Alpha Engine {sparkline}"
+
+        return Panel(table, title=title, box=box.ROUNDED, border_style="bright_blue")
+
+    def _neural_bar(self, value: float, color: str, width: int = 20) -> Text:
+        """Create a visual bar for neural signal (-1 to +1)"""
+        text = Text()
+        half_width = width // 2
+
+        # Clamp value
+        value = max(-1.0, min(1.0, value))
+
+        # Calculate fill positions
+        if value >= 0:
+            left_fill = 0
+            right_fill = int(value * half_width)
+        else:
+            left_fill = int(abs(value) * half_width)
+            right_fill = 0
+
+        # Build the bar: [-------|-------]
+        # Left side (negative)
+        for i in range(half_width):
+            pos = half_width - i - 1
+            if pos < left_fill:
+                text.append("█", style=f"bold red")
+            else:
+                text.append("░", style="dim")
+
+        # Center marker
+        text.append("│", style="white")
+
+        # Right side (positive)
+        for i in range(half_width):
+            if i < right_fill:
+                text.append("█", style=f"bold green")
+            else:
+                text.append("░", style="dim")
+
+        return text
+
+    def _get_ofi_pattern(self, ofi: float) -> Text:
+        """Interpret OFI signal as pattern"""
+        text = Text()
+        if ofi > 0.7:
+            text.append("STRONG BUY PRESSURE ", style="bold green")
+            text.append("▲▲▲", style="green")
+        elif ofi > 0.4:
+            text.append("Buy Pressure ", style="green")
+            text.append("▲▲", style="green")
+        elif ofi > 0.1:
+            text.append("Mild Buying ", style="dim green")
+            text.append("▲", style="dim green")
+        elif ofi < -0.7:
+            text.append("STRONG SELL PRESSURE ", style="bold red")
+            text.append("▼▼▼", style="red")
+        elif ofi < -0.4:
+            text.append("Sell Pressure ", style="red")
+            text.append("▼▼", style="red")
+        elif ofi < -0.1:
+            text.append("Mild Selling ", style="dim red")
+            text.append("▼", style="dim red")
+        else:
+            text.append("Balanced Flow", style="dim")
+        return text
+
+    def _get_lob_pattern(self, lob: float, imbalance: float) -> Text:
+        """Interpret LOB signal as pattern"""
+        text = Text()
+
+        if abs(lob) > 0.6:
+            if lob > 0:
+                text.append("BID WALL ", style="bold green")
+                text.append("████", style="green")
+            else:
+                text.append("ASK WALL ", style="bold red")
+                text.append("████", style="red")
+        elif abs(lob) > 0.3:
+            if lob > 0:
+                text.append("Bid Support ", style="green")
+                text.append("██", style="green")
+            else:
+                text.append("Ask Resistance ", style="red")
+                text.append("██", style="red")
+        elif abs(imbalance) > 0.5:
+            text.append("Imbalanced Book ", style="yellow")
+        else:
+            text.append("Balanced Book", style="dim")
+
+        return text
+
+    def _get_sentiment_pattern(self, sent: float, articles: int) -> Text:
+        """Interpret sentiment signal as pattern"""
+        text = Text()
+
+        if articles == 0:
+            text.append("No Recent News", style="dim")
+        elif sent > 0.5:
+            text.append("BULLISH NEWS ", style="bold green")
+            text.append(f"({articles} articles)", style="dim")
+        elif sent > 0.2:
+            text.append("Positive News ", style="green")
+            text.append(f"({articles})", style="dim")
+        elif sent < -0.5:
+            text.append("BEARISH NEWS ", style="bold red")
+            text.append(f"({articles} articles)", style="dim")
+        elif sent < -0.2:
+            text.append("Negative News ", style="red")
+            text.append(f"({articles})", style="dim")
+        else:
+            text.append("Neutral News ", style="dim")
+            if articles > 0:
+                text.append(f"({articles})", style="dim")
+
+        return text
+
+    def _mini_sparkline(self, values: List[float], width: int = 10) -> str:
+        """Create a mini sparkline from values"""
+        if not values:
+            return ""
+
+        # Resample to width
+        if len(values) > width:
+            step = len(values) / width
+            values = [values[int(i * step)] for i in range(width)]
+
+        chars = "▁▂▃▄▅▆▇█"
+        min_val = min(values) if values else 0
+        max_val = max(values) if values else 1
+        range_val = max_val - min_val if max_val != min_val else 1
+
+        sparkline = ""
+        for v in values:
+            normalized = (v - min_val) / range_val
+            idx = int(normalized * (len(chars) - 1))
+            idx = max(0, min(len(chars) - 1, idx))
+            sparkline += chars[idx]
+
+        return f"[{sparkline}]"
+
     def _signal_bar(self, strength: float) -> Text:
         """Create visual signal strength bar (-1 to +1)"""
         text = Text()
@@ -620,6 +1355,306 @@ class TerminalDashboard:
         text.append(char * normalized, style=style)
         text.append("-" * (5 - normalized), style="dim")
         return text
+
+    def _render_ml_adaptive(self) -> Panel:
+        """Render ML Adaptive Engine panel showing real-time adaptations"""
+        table = Table(box=box.SIMPLE, expand=True, show_header=False, padding=(0, 1))
+        table.add_column("Label", width=12)
+        table.add_column("Value", width=35)
+        table.add_column("Stats", width=20)
+
+        stats = self.ml_engine_stats
+
+        # Row 1: Global stats header
+        # Unified ML Decision: evals | pass | skip (no separate "filt" - ML controls all filters)
+        row1_label = Text("ML", style="bold cyan")
+        row1_val = Text()
+        row1_val.append(f"{stats['total_adaptations']}", style="bold white")
+        row1_val.append(f" evals | ", style="dim")
+        # "pass" = ML approved the trade (all filters passed)
+        ml_passed = stats['trades_taken']
+        row1_val.append(f"{ml_passed}", style="green")
+        row1_val.append(f" pass | ", style="dim")
+        # "skip" = ML rejected (quality, spread, entry, or confirmation filter)
+        ml_skipped = stats['trades_skipped'] + stats['trades_filtered']
+        row1_val.append(f"{ml_skipped}", style="red")
+        row1_val.append(f" skip | ", style="dim")
+        # "exec" = actually executed to broker
+        row1_val.append(f"{stats['trades_executed']}", style="cyan")
+        row1_val.append(f" exec", style="dim")
+
+        # Confidence bar
+        conf_pct = int(stats['avg_confidence'] * 100)
+        conf_bar = self._confidence_bar(stats['avg_confidence'])
+        row1_stats = Text()
+        row1_stats.append(f"Conf: {conf_pct}% ")
+        row1_stats.append(conf_bar)
+
+        table.add_row(row1_label, row1_val, row1_stats)
+
+        # Row 2: Current regime and changes
+        row2_label = Text("REGIME", style="bold magenta")
+        regime = stats['last_regime'].upper() if stats['last_regime'] != 'unknown' else 'DETECTING...'
+        regime_style = self._regime_style(stats['last_regime'])
+        row2_val = Text()
+        row2_val.append(f"{regime}", style=regime_style)
+        row2_val.append(f" | Changes: {stats['regime_changes']}", style="dim")
+
+        row2_stats = Text()
+        row2_stats.append(f"Retrains: {stats['model_retrains']}", style="dim")
+
+        table.add_row(row2_label, row2_val, row2_stats)
+
+        # Row 3: Recent ML decision
+        row3_label = Text("LAST", style="bold yellow")
+        if self.ml_decision_history:
+            last_decision = list(self.ml_decision_history)[-1]
+            age = (datetime.now() - last_decision['time']).total_seconds()
+            age_str = f"{age:.0f}s" if age < 60 else f"{age/60:.1f}m"
+            row3_val = Text()
+            row3_val.append(f"{last_decision['message']}", style="white")
+            row3_stats = Text(f"{age_str} ago", style="dim")
+        else:
+            row3_val = Text("Waiting for signals...", style="dim")
+            row3_stats = Text("")
+
+        table.add_row(row3_label, row3_val, row3_stats)
+
+        # Row 4: Show top 2 most active symbols' adaptations
+        active_symbols = sorted(
+            self.ml_adaptations.items(),
+            key=lambda x: x[1].get('adaptations_count', 0),
+            reverse=True
+        )[:2]
+
+        for symbol, adapt in active_symbols:
+            if adapt.get('adaptations_count', 0) > 0:
+                sym_label = Text(symbol[:8], style="bold")
+
+                # Show TP adaptation
+                base_tp = adapt.get('base_tp', 0)
+                adapted_tp = adapt.get('adapted_tp', 0)
+                tp_diff = adapted_tp - base_tp
+
+                sym_val = Text()
+                sym_val.append(f"TP: {adapted_tp:.2f}% ")
+                if tp_diff != 0:
+                    tp_style = "green" if tp_diff > 0 else "red"
+                    sym_val.append(f"({tp_diff:+.2f}%) ", style=tp_style)
+
+                # Quality and action
+                quality = adapt.get('signal_quality', 0)
+                action = adapt.get('action', 'wait').upper()
+                action_style = "green" if action == "TRADE" else "red" if action == "SKIP" else "yellow"
+
+                sym_val.append(f"| Q={quality:.0%} | ", style="dim")
+                sym_val.append(f"{action}", style=action_style)
+
+                sym_stats = Text(f"{adapt.get('regime', 'unknown')}", style="dim")
+
+                table.add_row(sym_label, sym_val, sym_stats)
+
+        # Title with sparkline of confidence history
+        title = "ML Adaptive Engine"
+
+        return Panel(table, title=title, box=box.ROUNDED, border_style="bright_magenta")
+
+    def _render_dte_panel(self) -> Panel:
+        """Render DTE (Days To Expiration) selection panel for options"""
+        d = self.dte_display
+
+        table = Table(box=box.SIMPLE, expand=True, show_header=False, padding=(0, 1))
+        table.add_column("Section", width=20)
+        table.add_column("Content", width=50)
+        table.add_column("Status", width=25)
+
+        # Row 1: VIX Status and 0 DTE Safety
+        vix_label = Text("VIX STATUS", style="bold cyan")
+
+        # VIX gauge visualization
+        vix_content = Text()
+        vix_content.append(f"VIX: {d.vix_level:.1f} ", style="bold white")
+
+        # VIX status with color
+        if d.vix_status == "extreme":
+            vix_content.append("EXTREME", style="bold white on red")
+            vix_content.append(" >25 ", style="dim")
+        elif d.vix_status == "elevated":
+            vix_content.append("ELEVATED", style="bold black on yellow")
+            vix_content.append(" 20-25 ", style="dim")
+        else:
+            vix_content.append("NORMAL", style="bold white on green")
+            vix_content.append(" <20 ", style="dim")
+
+        # VIX bar gauge
+        vix_content.append(" ")
+        vix_bar = self._vix_gauge(d.vix_level)
+        vix_content.append_text(vix_bar)
+
+        # 0 DTE Safety status
+        safety_status = Text()
+        if d.is_0dte_allowed:
+            safety_status.append("0 DTE: ", style="bold")
+            safety_status.append("ALLOWED ", style="bold green")
+            safety_status.append(d.safety_reason, style="dim")
+        else:
+            safety_status.append("0 DTE: ", style="bold")
+            safety_status.append("BLOCKED ", style="bold red")
+            safety_status.append(d.safety_reason, style="dim red")
+
+        table.add_row(vix_label, vix_content, safety_status)
+
+        # Row 2: ML Recommendation
+        rec_label = Text("RECOMMENDATION", style="bold magenta")
+
+        rec_content = Text()
+        dte_style = "bold green" if d.recommended_dte == 0 else "bold cyan" if d.recommended_dte == 7 else "bold yellow"
+        rec_content.append(f"{d.recommended_dte} DTE", style=dte_style)
+
+        # Confidence bar
+        rec_content.append(" | Conf: ")
+        conf_pct = int(d.confidence * 100)
+        rec_content.append(f"{conf_pct}% ", style="bold white")
+        rec_content.append_text(self._confidence_bar(d.confidence, width=10))
+
+        # ML vs Rules indicator
+        rec_content.append(" | ")
+        if d.using_rules:
+            rec_content.append("RULES", style="yellow")
+        else:
+            rec_content.append("ML", style="bold cyan")
+
+        # Last update age
+        rec_status = Text()
+        if d.last_update:
+            age = (datetime.now() - d.last_update).total_seconds()
+            if age < 60:
+                rec_status.append(f"Updated: {age:.0f}s ago", style="dim")
+            else:
+                rec_status.append(f"Updated: {age/60:.1f}m ago", style="dim yellow")
+
+        table.add_row(rec_label, rec_content, rec_status)
+
+        # Row 3: DTE Performance comparison
+        perf_label = Text("DTE PERFORMANCE", style="bold yellow")
+
+        perf_content = Text()
+        # 0 DTE
+        perf_content.append("0D: ")
+        wr_0 = d.dte_0_win_rate
+        wr_0_style = "bold green" if wr_0 >= 50 else "red" if wr_0 > 0 else "dim"
+        perf_content.append(f"{wr_0:.0f}%", style=wr_0_style)
+        perf_content.append(f"/{d.dte_0_trades} ", style="dim")
+
+        # 7 DTE
+        perf_content.append("| 7D: ")
+        wr_7 = d.dte_7_win_rate
+        wr_7_style = "bold green" if wr_7 >= 50 else "red" if wr_7 > 0 else "dim"
+        perf_content.append(f"{wr_7:.0f}%", style=wr_7_style)
+        perf_content.append(f"/{d.dte_7_trades} ", style="dim")
+
+        # 14 DTE
+        perf_content.append("| 14D: ")
+        wr_14 = d.dte_14_win_rate
+        wr_14_style = "bold green" if wr_14 >= 50 else "red" if wr_14 > 0 else "dim"
+        perf_content.append(f"{wr_14:.0f}%", style=wr_14_style)
+        perf_content.append(f"/{d.dte_14_trades} ", style="dim")
+
+        # 21 DTE
+        perf_content.append("| 21D: ")
+        wr_21 = d.dte_21_win_rate
+        wr_21_style = "bold green" if wr_21 >= 50 else "red" if wr_21 > 0 else "dim"
+        perf_content.append(f"{wr_21:.0f}%", style=wr_21_style)
+        perf_content.append(f"/{d.dte_21_trades}", style="dim")
+
+        # Find best performing DTE
+        perf_status = Text()
+        dte_perfs = [(0, wr_0, d.dte_0_trades), (7, wr_7, d.dte_7_trades),
+                     (14, wr_14, d.dte_14_trades), (21, wr_21, d.dte_21_trades)]
+        # Only consider DTEs with at least 5 trades
+        valid_perfs = [(dte, wr, trades) for dte, wr, trades in dte_perfs if trades >= 5]
+        if valid_perfs:
+            best = max(valid_perfs, key=lambda x: x[1])
+            perf_status.append(f"Best: {best[0]} DTE ({best[1]:.0f}%)", style="bold green")
+
+        table.add_row(perf_label, perf_content, perf_status)
+
+        # Build title with VIX sparkline
+        title = "DTE Selection Engine"
+        if self.dte_history:
+            vix_vals = [h['vix'] for h in list(self.dte_history)[-15:]]
+            sparkline = self._mini_sparkline(vix_vals)
+            title = f"DTE Selection Engine (VIX {sparkline})"
+
+        return Panel(table, title=title, box=box.ROUNDED, border_style="bright_cyan")
+
+    def _vix_gauge(self, vix_level: float, width: int = 15) -> Text:
+        """Create a VIX level gauge (0-35 range)"""
+        text = Text()
+
+        # Normalize VIX to 0-1 (assuming max VIX of 35 for display)
+        normalized = min(vix_level / 35.0, 1.0)
+        filled = int(normalized * width)
+        filled = max(0, min(width, filled))
+
+        # Color based on zones
+        for i in range(width):
+            pos_vix = (i / width) * 35  # What VIX level this position represents
+
+            if i < filled:
+                if pos_vix < 15:
+                    text.append("█", style="green")
+                elif pos_vix < 20:
+                    text.append("█", style="yellow")
+                elif pos_vix < 25:
+                    text.append("█", style="bright_yellow")
+                else:
+                    text.append("█", style="red")
+            else:
+                if pos_vix < 15:
+                    text.append("░", style="dim green")
+                elif pos_vix < 20:
+                    text.append("░", style="dim yellow")
+                elif pos_vix < 25:
+                    text.append("░", style="dim")
+                else:
+                    text.append("░", style="dim red")
+
+        return text
+
+    def _confidence_bar(self, confidence: float, width: int = 8) -> Text:
+        """Create a confidence bar (0 to 1)"""
+        text = Text()
+        filled = int(confidence * width)
+        filled = max(0, min(width, filled))
+
+        for i in range(width):
+            if i < filled:
+                if confidence > 0.7:
+                    text.append("█", style="bold green")
+                elif confidence > 0.4:
+                    text.append("█", style="yellow")
+                else:
+                    text.append("█", style="red")
+            else:
+                text.append("░", style="dim")
+        return text
+
+    def _regime_style(self, regime: str) -> str:
+        """Get style for market regime"""
+        regime_lower = regime.lower()
+        if 'up' in regime_lower or 'bullish' in regime_lower or 'breakout' in regime_lower:
+            return "bold green"
+        elif 'down' in regime_lower or 'bearish' in regime_lower:
+            return "bold red"
+        elif 'high' in regime_lower:
+            return "bold yellow"
+        elif 'low' in regime_lower:
+            return "dim cyan"
+        elif 'rang' in regime_lower:
+            return "cyan"
+        else:
+            return "dim"
 
     def _proximity_bar(self, proximity: float) -> Text:
         """Create entry proximity bar (0 to 1)"""
@@ -665,5 +1700,225 @@ class TerminalDashboard:
             text.append(status, style="bold red")
         else:
             text.append(status, style="dim")
+
+        return text
+
+    # =========================================================================
+    # CRYPTO ALPHA PANEL METHODS
+    # =========================================================================
+
+    def update_crypto_alpha(
+        self,
+        btc_dvol: float = None,
+        eth_dvol: float = None,
+        dvol_regime: str = None,
+        btc_funding_rate: float = None,
+        eth_funding_rate: float = None,
+        arb_positions: int = None,
+        arb_total_funding: float = None,
+        arb_current_apy: float = None,
+        btc_atm_iv: float = None,
+        btc_garch_iv: float = None,
+        btc_iv_signal: str = None,
+        is_safe_to_trade: bool = None,
+        safety_reason: str = None,
+        **kwargs
+    ):
+        """
+        Update crypto alpha display data.
+
+        Args:
+            btc_dvol: BTC DVOL (crypto VIX)
+            eth_dvol: ETH DVOL
+            dvol_regime: Current regime (low, normal, elevated, high, extreme)
+            btc_funding_rate: BTC 8h funding rate
+            eth_funding_rate: ETH 8h funding rate
+            arb_positions: Number of active arb positions
+            arb_total_funding: Total funding collected
+            arb_current_apy: Current realized APY
+            btc_atm_iv: BTC ATM implied volatility
+            btc_garch_iv: BTC GARCH forecasted vol
+            btc_iv_signal: IV signal (rich, cheap, neutral)
+            is_safe_to_trade: Whether DVOL allows trading
+            safety_reason: Reason for safety status
+        """
+        d = self.crypto_alpha_display
+
+        if btc_dvol is not None:
+            d.btc_dvol = btc_dvol
+        if eth_dvol is not None:
+            d.eth_dvol = eth_dvol
+        if dvol_regime is not None:
+            d.dvol_regime = dvol_regime
+        if btc_funding_rate is not None:
+            d.btc_funding_rate = btc_funding_rate
+            d.btc_funding_apy = btc_funding_rate * 3 * 365 * 100  # Annualize
+        if eth_funding_rate is not None:
+            d.eth_funding_rate = eth_funding_rate
+            d.eth_funding_apy = eth_funding_rate * 3 * 365 * 100
+        if arb_positions is not None:
+            d.arb_positions = arb_positions
+        if arb_total_funding is not None:
+            d.arb_total_funding = arb_total_funding
+        if arb_current_apy is not None:
+            d.arb_current_apy = arb_current_apy
+        if btc_atm_iv is not None:
+            d.btc_atm_iv = btc_atm_iv
+        if btc_garch_iv is not None:
+            d.btc_garch_iv = btc_garch_iv
+            d.btc_iv_spread = d.btc_atm_iv - btc_garch_iv
+        if btc_iv_signal is not None:
+            d.btc_iv_signal = btc_iv_signal
+        if is_safe_to_trade is not None:
+            d.is_safe_to_trade = is_safe_to_trade
+        if safety_reason is not None:
+            d.safety_reason = safety_reason
+
+        # Update size multiplier based on DVOL
+        if d.dvol_regime == "extreme":
+            d.dvol_size_multiplier = 0.0
+        elif d.dvol_regime == "high":
+            d.dvol_size_multiplier = 0.25
+        elif d.dvol_regime == "elevated":
+            d.dvol_size_multiplier = 0.5
+        else:
+            d.dvol_size_multiplier = 1.0
+
+        d.last_update = datetime.now()
+
+        # Handle additional kwargs
+        for key, value in kwargs.items():
+            if hasattr(d, key):
+                setattr(d, key, value)
+
+    def _render_crypto_alpha_panel(self) -> Panel:
+        """Render crypto alpha panel (DVOL, funding arb, vol surface)"""
+        d = self.crypto_alpha_display
+
+        table = Table(box=box.SIMPLE, expand=True, show_header=False, padding=(0, 1))
+        table.add_column("Section", width=18)
+        table.add_column("Content", width=48)
+        table.add_column("Status", width=22)
+
+        # Row 1: DVOL Status (Crypto VIX)
+        dvol_label = Text("DVOL (CRYPTO VIX)", style="bold cyan")
+
+        dvol_content = Text()
+        dvol_content.append(f"BTC: {d.btc_dvol:.1f}% ", style="bold white")
+        dvol_content.append(f"ETH: {d.eth_dvol:.1f}% ", style="white")
+
+        # DVOL regime indicator
+        regime = d.dvol_regime.upper()
+        if regime == "EXTREME":
+            dvol_content.append("EXTREME", style="bold white on red")
+        elif regime == "HIGH":
+            dvol_content.append("HIGH", style="bold black on yellow")
+        elif regime == "ELEVATED":
+            dvol_content.append("ELEVATED", style="yellow")
+        elif regime == "LOW":
+            dvol_content.append("LOW", style="bold green")
+        else:
+            dvol_content.append("NORMAL", style="green")
+
+        # DVOL gauge
+        dvol_content.append(" ")
+        dvol_content.append_text(self._dvol_gauge(d.btc_dvol))
+
+        # Safety status
+        dvol_status = Text()
+        if d.is_safe_to_trade:
+            dvol_status.append("SAFE ", style="bold green")
+            dvol_status.append(f"({d.dvol_size_multiplier:.0%} size)", style="dim")
+        else:
+            dvol_status.append("BLOCKED ", style="bold red")
+            dvol_status.append(d.safety_reason[:15], style="dim red")
+
+        table.add_row(dvol_label, dvol_content, dvol_status)
+
+        # Row 2: Funding Rate Arbitrage
+        arb_label = Text("FUNDING ARB", style="bold yellow")
+
+        arb_content = Text()
+        arb_content.append(f"BTC: {d.btc_funding_rate*100:.4f}%/8h ", style="bold white")
+        arb_content.append(f"({d.btc_funding_apy:.1f}% APY) ", style="cyan")
+        arb_content.append(f"| ETH: {d.eth_funding_rate*100:.4f}%/8h", style="white")
+
+        arb_status = Text()
+        if d.arb_positions > 0:
+            arb_status.append(f"{d.arb_positions} pos ", style="bold cyan")
+            arb_status.append(f"${d.arb_total_funding:.2f} ", style="green")
+            arb_status.append(f"({d.arb_current_apy:.1f}% APY)", style="bold green")
+        else:
+            # Show opportunity strength
+            if d.btc_funding_apy > 30:
+                arb_status.append("STRONG OPP ", style="bold green")
+            elif d.btc_funding_apy > 15:
+                arb_status.append("MODERATE OPP ", style="yellow")
+            else:
+                arb_status.append("WEAK ", style="dim")
+
+        table.add_row(arb_label, arb_content, arb_status)
+
+        # Row 3: Volatility Surface (IV vs GARCH)
+        vol_label = Text("VOL SURFACE", style="bold magenta")
+
+        vol_content = Text()
+        vol_content.append(f"ATM IV: {d.btc_atm_iv:.1f}% ", style="bold white")
+        vol_content.append(f"GARCH: {d.btc_garch_iv:.1f}% ", style="cyan")
+        vol_content.append(f"Spread: ", style="dim")
+
+        # Spread with color
+        spread = d.btc_iv_spread
+        if spread > 5:
+            vol_content.append(f"{spread:+.1f}%", style="bold red")
+        elif spread < -5:
+            vol_content.append(f"{spread:+.1f}%", style="bold green")
+        else:
+            vol_content.append(f"{spread:+.1f}%", style="white")
+
+        # IV signal
+        vol_status = Text()
+        signal = d.btc_iv_signal.upper()
+        if signal == "RICH":
+            vol_status.append("IV RICH ", style="bold red")
+            vol_status.append("(Sell Vol)", style="dim")
+        elif signal == "CHEAP":
+            vol_status.append("IV CHEAP ", style="bold green")
+            vol_status.append("(Buy Vol)", style="dim")
+        else:
+            vol_status.append("NEUTRAL", style="dim")
+
+        table.add_row(vol_label, vol_content, vol_status)
+
+        # Build title
+        title = "Crypto Alpha Engine"
+
+        return Panel(table, title=title, box=box.ROUNDED, border_style="bright_yellow")
+
+    def _dvol_gauge(self, dvol_level: float, width: int = 12) -> Text:
+        """Create a DVOL level gauge (0-150 range for crypto)"""
+        text = Text()
+
+        # Normalize DVOL to 0-1 (assuming max DVOL of 150)
+        normalized = min(dvol_level / 150.0, 1.0)
+        filled = int(normalized * width)
+        filled = max(0, min(width, filled))
+
+        # Color based on zones
+        for i in range(width):
+            pos_dvol = (i / width) * 150  # What DVOL level this position represents
+            if i < filled:
+                if pos_dvol < 30:
+                    text.append("█", style="green")
+                elif pos_dvol < 50:
+                    text.append("█", style="cyan")
+                elif pos_dvol < 80:
+                    text.append("█", style="yellow")
+                elif pos_dvol < 100:
+                    text.append("█", style="bold yellow")
+                else:
+                    text.append("█", style="bold red")
+            else:
+                text.append("░", style="dim")
 
         return text
