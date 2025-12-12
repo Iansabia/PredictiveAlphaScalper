@@ -21,6 +21,7 @@ Author: PredictiveAlpha Team
 import sys
 import os
 import asyncio
+import signal
 import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
@@ -161,8 +162,8 @@ class AsyncCryptoHFT:
         self.executor = AsyncExecutor(paper=paper)
         self.stream = DataStream(paper=paper, active_channels=['crypto'])
 
-        # Unified Dashboard
-        self.dashboard = TerminalDashboard("RUST CORE HFT v2.0", SYMBOLS)
+        # Unified Dashboard (Rich-based, no scrolling)
+        self.dashboard = TerminalDashboard("CRYPTO HFT v3.0", SYMBOLS, strategy_type="CRYPTO_HFT")
 
         self.data_client = CryptoHistoricalDataClient(
             os.getenv('ALPACA_API_KEY'),
@@ -197,6 +198,9 @@ class AsyncCryptoHFT:
             strategy_type=StrategyType.CRYPTO_HFT,
             report_interval_minutes=30
         )
+
+        # Connect monitor to dashboard
+        self.dashboard.set_monitor(self.monitor)
 
         self.is_running = True
 
@@ -697,6 +701,11 @@ class AsyncCryptoHFT:
 
     async def run(self):
         """Main entry point - starts all tasks and begins trading."""
+        # Set up signal handlers for graceful shutdown
+        loop = asyncio.get_event_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, lambda: asyncio.create_task(self.shutdown()))
+
         # Start background tasks
         asyncio.create_task(self.update_volatility_map())
         asyncio.create_task(self.sync_positions_task())
@@ -709,20 +718,38 @@ class AsyncCryptoHFT:
         await self.stream.subscribe_crypto_trades(SYMBOLS, self.handle_trade)
         await self.stream.start()
 
-        # Dashboard refresh loop
-        while self.is_running:
-            self.dashboard.display()
-            await asyncio.sleep(0.5)
+        # Dashboard refresh loop (Rich Live - no scrolling)
+        with self.dashboard:
+            while self.is_running:
+                self.dashboard.display()
+                await asyncio.sleep(0.5)
+
+        # Clean shutdown - close streams properly
+        await self._cleanup()
+
+    async def shutdown(self):
+        """Graceful async shutdown."""
+        logger.info("Shutdown signal received...")
+        self.is_running = False
+
+    async def _cleanup(self):
+        """Clean up resources before exit."""
+        logger.info("Cleaning up resources...")
+        try:
+            # Close the websocket stream properly
+            if self.stream:
+                await self.stream.stop()
+        except Exception as e:
+            logger.debug(f"Stream cleanup: {e}")
+
+        # Save adaptive params
+        self.monitor.force_save()
+        logger.info("Crypto HFT shutdown complete")
 
 
 def main():
     trader = AsyncCryptoHFT(paper=True)
-    try:
-        asyncio.run(trader.run())
-    except KeyboardInterrupt:
-        trader.is_running = False
-        trader.monitor.force_save()
-        logger.info("Graceful shutdown - adaptive params saved")
+    asyncio.run(trader.run())
 
 
 if __name__ == "__main__":

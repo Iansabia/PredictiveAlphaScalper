@@ -1,0 +1,15 @@
+{
+  "strategy_type": "stock_hft",
+  "saved_at": "2025-12-11T19:10:13.736107",
+  "min_hold_seconds": 10,
+  "min_trade_interval_seconds": 10,
+  "update_reason": "initial",
+  "update_history": [],
+  "stats_summary": {
+    "total_trades": 0,
+    "error_rate": 0.0,
+    "win_rate": 0.0,
+    "timeout_rate": 0.0,
+    "total_pnl": 0.0
+  }
+}

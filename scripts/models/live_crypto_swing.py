@@ -191,7 +191,7 @@ class LiveCryptoSwingTrader:
         self.trading_client = TradingClient(self.api_key, self.secret_key, paper=paper)
         self.data_client = CryptoHistoricalDataClient(self.api_key, self.secret_key)
 
-        self.dashboard = TerminalDashboard("SWING TRADER v2.0", SYMBOLS)
+        self.dashboard = TerminalDashboard("CRYPTO SWING v3.0", SYMBOLS, strategy_type="CRYPTO_SWING")
         self.positions: Dict[str, Position] = {}
         self.cooldowns: Dict[str, datetime] = {}
         self.is_running = True
@@ -201,6 +201,9 @@ class LiveCryptoSwingTrader:
             strategy_type=StrategyType.CRYPTO_SWING,
             report_interval_minutes=30
         )
+
+        # Connect monitor to dashboard
+        self.dashboard.set_monitor(self.monitor)
 
         # Cache for MTF data
         self.mtf_cache: Dict[str, MultiTimeframeData] = {}
@@ -653,7 +656,7 @@ class LiveCryptoSwingTrader:
 
     def run(self):
         """Main trading loop."""
-        self.dashboard.log("Swing Trader v2.0 Starting...")
+        self.dashboard.log("Crypto Swing v3.0 Starting...")
 
         # Initial position sync
         self.sync_positions()
@@ -661,50 +664,56 @@ class LiveCryptoSwingTrader:
         scan_interval = 30  # Seconds between scans
         sync_counter = 0
 
-        while self.is_running:
-            try:
-                for symbol in SYMBOLS:
-                    # Analyze symbol
-                    mtf = self.analyze_symbol(symbol)
-                    if not mtf:
-                        continue
+        # Start Rich Live display (no scrolling)
+        self.dashboard.start()
 
-                    # Manage existing positions
-                    if symbol in self.positions:
-                        self.manage_position(symbol, mtf.price)
-                        continue
-
-                    # Check for new entry
-                    signal = self.generate_signal(mtf)
-
-                    if signal and signal.strength != SignalStrength.WEAK:
-                        # Check position limit
-                        if len(self.positions) >= CONFIG['max_positions']:
+        try:
+            while self.is_running:
+                try:
+                    for symbol in SYMBOLS:
+                        # Analyze symbol
+                        mtf = self.analyze_symbol(symbol)
+                        if not mtf:
                             continue
 
-                        # Check cooldown
-                        if symbol in self.cooldowns:
-                            if datetime.now() < self.cooldowns[symbol]:
+                        # Manage existing positions
+                        if symbol in self.positions:
+                            self.manage_position(symbol, mtf.price)
+                            continue
+
+                        # Check for new entry
+                        signal = self.generate_signal(mtf)
+
+                        if signal and signal.strength != SignalStrength.WEAK:
+                            # Check position limit
+                            if len(self.positions) >= CONFIG['max_positions']:
                                 continue
 
-                        # Enter position
-                        self.enter_position(signal)
+                            # Check cooldown
+                            if symbol in self.cooldowns:
+                                if datetime.now() < self.cooldowns[symbol]:
+                                    continue
 
-                # Periodic position sync
-                sync_counter += 1
-                if sync_counter >= 6:  # Every ~3 minutes
-                    self.sync_positions()
-                    sync_counter = 0
+                            # Enter position
+                            self.enter_position(signal)
 
-                self.dashboard.display()
-                time.sleep(scan_interval)
+                    # Periodic position sync
+                    sync_counter += 1
+                    if sync_counter >= 6:  # Every ~3 minutes
+                        self.sync_positions()
+                        sync_counter = 0
 
-            except KeyboardInterrupt:
-                self.is_running = False
-                break
-            except Exception as e:
-                logger.error(f"Loop error: {e}")
-                time.sleep(10)
+                    self.dashboard.display()
+                    time.sleep(scan_interval)
+
+                except KeyboardInterrupt:
+                    self.is_running = False
+                    break
+                except Exception as e:
+                    logger.error(f"Loop error: {e}")
+                    time.sleep(10)
+        finally:
+            self.dashboard.stop()
 
 
 def main():

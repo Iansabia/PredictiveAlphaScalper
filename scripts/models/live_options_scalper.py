@@ -45,6 +45,7 @@ Author: PredictiveAlpha Team | ML-Optimized v3.0
 import sys
 import os
 import asyncio
+import signal
 import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
@@ -213,7 +214,7 @@ class AsyncOptionsScalper:
 
         self.executor = AsyncExecutor(paper=paper)
         self.stream = DataStream(paper=paper, active_channels=['stock'])
-        self.dashboard = TerminalDashboard("OPTIONS SCALPER v2.0", SYMBOLS)
+        self.dashboard = TerminalDashboard("OPTIONS SCALPER v3.0", SYMBOLS, strategy_type="OPTIONS_SCALPER")
 
         self.trading_client = TradingClient(self.api_key, self.secret_key, paper=paper)
         self.stock_client = StockHistoricalDataClient(self.api_key, self.secret_key)
@@ -246,6 +247,9 @@ class AsyncOptionsScalper:
             params_path="optimized_params/adaptive_options_params.json",
             report_interval_minutes=30
         )
+
+        # Connect monitor to dashboard for integrated display
+        self.dashboard.set_monitor(self.monitor)
 
         self.is_running = True
 
@@ -837,6 +841,11 @@ class AsyncOptionsScalper:
         self.dashboard.log("Options Scalper v3.0 (Adaptive) Starting...")
         self.dashboard.log(f"Initial MIN_HOLD_SECONDS: {self.monitor.get_current_min_hold_seconds()}s")
 
+        # Set up signal handlers for graceful shutdown
+        loop = asyncio.get_event_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, lambda: asyncio.create_task(self.shutdown()))
+
         # Start background tasks
         asyncio.create_task(self.sync_positions_task())
 
@@ -846,25 +855,38 @@ class AsyncOptionsScalper:
 
         await self.stream.start()
 
-        while self.is_running:
-            self.dashboard.display()
-            # Display adaptive monitor section
-            print(self.monitor.render_dashboard_section())
-            await asyncio.sleep(0.5)
+        # Use context manager for Rich Live display (no scrolling)
+        with self.dashboard:
+            while self.is_running:
+                self.dashboard.display()
+                await asyncio.sleep(0.5)
 
-    def shutdown(self):
-        """Graceful shutdown with state persistence."""
+        # Clean shutdown - close streams properly
+        await self._cleanup()
+
+    async def shutdown(self):
+        """Graceful async shutdown."""
+        logger.info("Shutdown signal received...")
         self.is_running = False
+
+    async def _cleanup(self):
+        """Clean up resources before exit."""
+        logger.info("Cleaning up resources...")
+        try:
+            # Close the websocket stream properly
+            if self.stream:
+                await self.stream.stop()
+        except Exception as e:
+            logger.debug(f"Stream cleanup: {e}")
+
+        # Save adaptive params
         self.monitor.force_save()
         logger.info("Options Scalper shutdown complete")
 
 
 def main():
     trader = AsyncOptionsScalper(paper=True)
-    try:
-        asyncio.run(trader.run())
-    except KeyboardInterrupt:
-        trader.shutdown()
+    asyncio.run(trader.run())
 
 
 if __name__ == "__main__":

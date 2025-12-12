@@ -19,6 +19,7 @@ Author: PredictiveAlpha Team
 import sys
 import os
 import asyncio
+import signal
 import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
@@ -153,7 +154,7 @@ class AsyncQuantHFT:
     def __init__(self, paper: bool = True):
         self.executor = AsyncExecutor(paper=paper)
         self.stream = DataStream(paper=paper, active_channels=['stock'])
-        self.dashboard = TerminalDashboard("STOCK HFT v2.0", SYMBOLS)
+        self.dashboard = TerminalDashboard("STOCK HFT v3.0", SYMBOLS, strategy_type="STOCK_HFT")
 
         self.data_client = StockHistoricalDataClient(
             os.getenv('ALPACA_API_KEY'),
@@ -183,6 +184,9 @@ class AsyncQuantHFT:
             strategy_type=StrategyType.STOCK_HFT,
             report_interval_minutes=30
         )
+
+        # Connect monitor to dashboard
+        self.dashboard.set_monitor(self.monitor)
 
         self.is_running = True
 
@@ -635,6 +639,11 @@ class AsyncQuantHFT:
 
     async def run(self):
         """Main entry point."""
+        # Set up signal handlers for graceful shutdown
+        loop = asyncio.get_event_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, lambda: asyncio.create_task(self.shutdown()))
+
         asyncio.create_task(self.update_volatility_map())
         asyncio.create_task(self.sync_positions_task())
 
@@ -645,19 +654,38 @@ class AsyncQuantHFT:
 
         await self.stream.start()
 
-        while self.is_running:
-            self.dashboard.display()
-            await asyncio.sleep(0.5)
+        # Dashboard refresh loop (Rich Live - no scrolling)
+        with self.dashboard:
+            while self.is_running:
+                self.dashboard.display()
+                await asyncio.sleep(0.5)
+
+        # Clean shutdown - close streams properly
+        await self._cleanup()
+
+    async def shutdown(self):
+        """Graceful async shutdown."""
+        logger.info("Shutdown signal received...")
+        self.is_running = False
+
+    async def _cleanup(self):
+        """Clean up resources before exit."""
+        logger.info("Cleaning up resources...")
+        try:
+            # Close the websocket stream properly
+            if self.stream:
+                await self.stream.stop()
+        except Exception as e:
+            logger.debug(f"Stream cleanup: {e}")
+
+        # Save adaptive params
+        self.monitor.force_save()
+        logger.info("Quant HFT shutdown complete")
 
 
 def main():
     trader = AsyncQuantHFT(paper=True)
-    try:
-        asyncio.run(trader.run())
-    except KeyboardInterrupt:
-        trader.is_running = False
-        trader.monitor.force_save()
-        logger.info("Graceful shutdown - adaptive params saved")
+    asyncio.run(trader.run())
 
 
 if __name__ == "__main__":

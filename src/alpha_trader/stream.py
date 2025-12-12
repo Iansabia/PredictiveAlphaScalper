@@ -131,3 +131,38 @@ class DataStream:
             await stream._run_forever()
         except Exception as e:
             logger.error(f"{name} stream error: {e}")
+
+    async def stop(self):
+        """Gracefully stop all active streams"""
+        logger.info("Stopping data streams...")
+
+        # Cancel all running stream tasks
+        if hasattr(self, '_tasks'):
+            for task in self._tasks:
+                if not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+
+        # Close each stream's websocket connection
+        streams = [
+            (self.stock_stream, "Stock"),
+            (self.crypto_stream, "Crypto"),
+            (self.option_stream, "Option")
+        ]
+
+        for stream, name in streams:
+            if stream:
+                try:
+                    # The Alpaca SDK streams have a close() method
+                    if hasattr(stream, 'close'):
+                        await stream.close()
+                    elif hasattr(stream, '_ws') and stream._ws:
+                        await stream._ws.close()
+                    logger.debug(f"{name} stream closed")
+                except Exception as e:
+                    logger.debug(f"Error closing {name} stream: {e}")
+
+        logger.info("All data streams stopped")

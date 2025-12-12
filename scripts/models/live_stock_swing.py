@@ -160,7 +160,7 @@ class LiveStockSwingTrader:
         self.trading_client = TradingClient(self.api_key, self.secret_key, paper=paper)
         self.data_client = StockHistoricalDataClient(self.api_key, self.secret_key)
 
-        self.dashboard = TerminalDashboard("STOCK SWING v2.0", SYMBOLS)
+        self.dashboard = TerminalDashboard("STOCK SWING v3.0", SYMBOLS, strategy_type="STOCK_SWING")
         self.positions: Dict[str, Position] = {}
         self.cooldowns: Dict[str, datetime] = {}
         self.is_running = True
@@ -170,6 +170,9 @@ class LiveStockSwingTrader:
             strategy_type=StrategyType.STOCK_SWING,
             report_interval_minutes=30
         )
+
+        # Connect monitor to dashboard
+        self.dashboard.set_monitor(self.monitor)
 
         # Market health tracking
         self.market_healthy = True
@@ -605,7 +608,7 @@ class LiveStockSwingTrader:
 
     def run(self):
         """Main trading loop."""
-        self.dashboard.log("Stock Swing Trader v2.0 Starting...")
+        self.dashboard.log("Stock Swing v3.0 Starting...")
 
         # Initial sync
         self.sync_positions()
@@ -613,50 +616,56 @@ class LiveStockSwingTrader:
         scan_interval = 30  # Seconds
         sync_counter = 0
 
-        while self.is_running:
-            try:
-                # Check market health
-                market_ok = self.check_market_health()
+        # Start Rich Live display (no scrolling)
+        self.dashboard.start()
 
-                for symbol in SYMBOLS:
-                    df = self.fetch_bars(symbol, days=60)
-                    if df.empty:
-                        continue
+        try:
+            while self.is_running:
+                try:
+                    # Check market health
+                    market_ok = self.check_market_health()
 
-                    # Manage existing positions
-                    if symbol in self.positions:
-                        current_price = df.iloc[-1]['close']
-                        exit_reason = self.check_exit(symbol, current_price)
-                        if exit_reason:
-                            self.close_position(symbol, exit_reason)
-                        continue
+                    for symbol in SYMBOLS:
+                        df = self.fetch_bars(symbol, days=60)
+                        if df.empty:
+                            continue
 
-                    # Only look for new entries if market is healthy
-                    if not market_ok:
-                        continue
+                        # Manage existing positions
+                        if symbol in self.positions:
+                            current_price = df.iloc[-1]['close']
+                            exit_reason = self.check_exit(symbol, current_price)
+                            if exit_reason:
+                                self.close_position(symbol, exit_reason)
+                            continue
 
-                    # Check for new signals
-                    signal = self.check_entry_signal(df, symbol)
+                        # Only look for new entries if market is healthy
+                        if not market_ok:
+                            continue
 
-                    if signal and signal.confidence >= CONFIG['min_confidence']:
-                        if len(self.positions) < CONFIG['max_positions']:
-                            self.enter_position(signal)
+                        # Check for new signals
+                        signal = self.check_entry_signal(df, symbol)
 
-                # Periodic sync
-                sync_counter += 1
-                if sync_counter >= 6:  # Every ~3 minutes
-                    self.sync_positions()
-                    sync_counter = 0
+                        if signal and signal.confidence >= CONFIG['min_confidence']:
+                            if len(self.positions) < CONFIG['max_positions']:
+                                self.enter_position(signal)
 
-                self.dashboard.display()
-                time.sleep(scan_interval)
+                    # Periodic sync
+                    sync_counter += 1
+                    if sync_counter >= 6:  # Every ~3 minutes
+                        self.sync_positions()
+                        sync_counter = 0
 
-            except KeyboardInterrupt:
-                self.is_running = False
-                break
-            except Exception as e:
-                logger.error(f"Loop error: {e}")
-                time.sleep(10)
+                    self.dashboard.display()
+                    time.sleep(scan_interval)
+
+                except KeyboardInterrupt:
+                    self.is_running = False
+                    break
+                except Exception as e:
+                    logger.error(f"Loop error: {e}")
+                    time.sleep(10)
+        finally:
+            self.dashboard.stop()
 
 
 def main():
