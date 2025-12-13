@@ -1,0 +1,82 @@
+{
+    "_comment": "LIVE STRATEGY PARAMETERS - Edit this file to change params without restart",
+    "_last_updated": "2025-12-13",
+    "crypto_hft": {
+        "take_profit": 0.0008,
+        "stop_loss": 0.0012,
+        "trailing_pct": 0.0004,
+        "trailing_activation": 0.0005,
+        "z_score_threshold": 1.8,
+        "breakout_z_threshold": 3.0,
+        "min_momentum": -1.0,
+        "max_spread": 0.002,
+        "max_sma_distance": 0.005,
+        "timeout_seconds": 90,
+        "scratch_threshold": 0.0002
+    },
+    "stock_hft": {
+        "take_profit": 0.001,
+        "stop_loss": 0.0015,
+        "trailing_pct": 0.0005,
+        "trailing_activation": 0.0006,
+        "z_score_threshold": 1.8,
+        "breakout_z_threshold": 3.0,
+        "min_momentum": -1.0,
+        "max_spread": 0.002,
+        "max_sma_distance": 0.003,
+        "timeout_seconds": 120,
+        "scratch_threshold": 0.0003
+    },
+    "quant_hft": {
+        "take_profit": 0.0008,
+        "stop_loss": 0.0012,
+        "trailing_pct": 0.0004,
+        "trailing_activation": 0.0005,
+        "z_score_threshold": 1.8,
+        "breakout_z_threshold": 3.0,
+        "min_momentum": -1.0,
+        "max_spread": 0.0015,
+        "max_sma_distance": 0.004,
+        "timeout_seconds": 90,
+        "scratch_threshold": 0.0002
+    },
+    "crypto_swing": {
+        "take_profit": 0.015,
+        "stop_loss": 0.012,
+        "trailing_pct": 0.005,
+        "trailing_activation": 0.008,
+        "z_score_threshold": 2.2,
+        "breakout_z_threshold": 4.0,
+        "min_momentum": -1.5,
+        "max_spread": 0.005,
+        "max_sma_distance": 0.02,
+        "timeout_seconds": 3600,
+        "scratch_threshold": 0.003
+    },
+    "stock_swing": {
+        "take_profit": 0.012,
+        "stop_loss": 0.014,
+        "trailing_pct": 0.004,
+        "trailing_activation": 0.007,
+        "z_score_threshold": 2.2,
+        "breakout_z_threshold": 4.0,
+        "min_momentum": -1.5,
+        "max_spread": 0.003,
+        "max_sma_distance": 0.015,
+        "timeout_seconds": 3600,
+        "scratch_threshold": 0.003
+    },
+    "options_scalper": {
+        "take_profit": 0.025,
+        "stop_loss": 0.04,
+        "trailing_pct": 0.015,
+        "trailing_activation": 0.02,
+        "z_score_threshold": 2.0,
+        "breakout_z_threshold": 3.5,
+        "min_momentum": -1.2,
+        "max_spread": 0.02,
+        "max_sma_distance": 0.01,
+        "timeout_seconds": 600,
+        "scratch_threshold": 0.005
+    }
+}

@@ -80,6 +80,7 @@ from src.alpha_trader.vix_tracker import VIXTracker
 from src.alpha_trader.neural_alpha_engine import create_neural_alpha_engine, NeuralSignal
 from src.alpha_trader.options_neural_engine import create_options_neural_engine, OptionsSignal, VolatilityRegime
 from src.alpha_trader.news_client import AlpacaNewsClient
+from src.alpha_trader.hot_reload import HotReloader, create_hot_reload_task
 from src.config.universe import OPTIONS
 
 from alpaca.trading.client import TradingClient
@@ -116,12 +117,12 @@ OPTIMIZED = load_optimized_params()
 # ============================================================================
 
 SYMBOLS = OPTIONS  # Underlying symbols: SPY, QQQ, AAPL, etc.
-MAX_POSITIONS = 5
-TARGET_DELTA = OPTIMIZED.get('target_delta', 0.205)  # Optimized: 0.2053 (lower delta for better leverage)
-DELTA_RANGE = (0.25, 0.45)
-MAX_DTE = 7
-MIN_DTE = 0
-MAX_RISK_PER_TRADE = 400
+MAX_POSITIONS = 3  # REDUCED from 5 - options are leveraged, limit exposure
+TARGET_DELTA = OPTIMIZED.get('target_delta', 0.30)  # Increased to 0.30 for better fills & less gamma risk
+DELTA_RANGE = (0.25, 0.40)  # Tighter range for more predictable behavior
+MAX_DTE = 14  # Extended to 14 DTE for better liquidity and less theta decay
+MIN_DTE = 3   # Avoid 0-2 DTE - too much gamma risk and wide spreads
+MAX_RISK_PER_TRADE = 250  # REDUCED from 400 - limit single trade exposure
 
 # Signal Thresholds - OPTIMIZED via Differential Evolution (PF: 1.35, WR: 54.6%)
 SIGNAL_THRESHOLD = OPTIMIZED.get('signal_threshold', 0.49)        # Optimized: 0.492
@@ -1834,6 +1835,7 @@ class AsyncOptionsScalper:
 
         # Start background tasks
         asyncio.create_task(self.sync_positions_task())
+        asyncio.create_task(create_hot_reload_task(self.ml_engine, check_interval=60.0))  # Hot-reload params every 60s
 
         # Subscribe to underlying quotes/trades
         await self.stream.subscribe_stock_quotes(SYMBOLS, self.handle_quote)

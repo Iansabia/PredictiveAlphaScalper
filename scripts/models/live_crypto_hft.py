@@ -51,6 +51,7 @@ from src.alpha_trader.adaptive_monitor import AdaptiveMonitor, StrategyType, Tra
 from src.alpha_trader.ml_adaptive_engine import MLAdaptiveEngine, PerAssetMLManager, MarketFeatures, TradeRecord, MarketRegime, STRATEGY_DEFAULTS
 from src.alpha_trader.neural_alpha_engine import create_neural_alpha_engine, NeuralSignal
 from src.alpha_trader.dvol_tracker import DVOLTracker, DVOLRegime
+from src.alpha_trader.hot_reload import HotReloader, create_hot_reload_task
 from src.config.universe import CRYPTO_HFT
 
 from alpaca.trading.enums import OrderSide, TimeInForce
@@ -722,9 +723,17 @@ class AsyncCryptoHFT:
 
         api_symbol = pos.api_symbol or symbol.replace("/", "")
 
+        # Get Alpaca's ACTUAL unrealized P&L BEFORE closing (includes entry spread/slippage)
+        alpaca_position = await self.executor.get_position_details(api_symbol)
+        alpaca_pnl = None
+        alpaca_entry_price = pos.entry_price  # Our tracked entry
+        if alpaca_position:
+            alpaca_pnl = alpaca_position.get('unrealized_pl')
+            alpaca_entry_price = alpaca_position.get('avg_entry_price', pos.entry_price)
+
         # Log estimated P&L BEFORE close
         est_pnl = pos.unrealized_pnl
-        logger.info(f"CLOSING {symbol}: Est P&L ${est_pnl:.2f} | Reason: {reason}")
+        logger.info(f"CLOSING {symbol}: Est P&L ${est_pnl:.2f} | Alpaca P&L: ${alpaca_pnl:.2f if alpaca_pnl else 'N/A'} | Reason: {reason}")
 
         # CLOSE FIRST to get actual fill price
         close_result = await self.executor.close_position(api_symbol)
@@ -735,9 +744,15 @@ class AsyncCryptoHFT:
             actual_exit_price = close_result['filled_avg_price']
             logger.info(f"ACTUAL FILL: {symbol} @ ${actual_exit_price:.4f} (Est: ${pos.current_price:.4f})")
 
-        # Recalculate P&L with ACTUAL fill price (crypto is always long)
-        pnl = (actual_exit_price - pos.entry_price) * pos.qty
-        pnl_pct = (actual_exit_price - pos.entry_price) / pos.entry_price if pos.entry_price > 0 else 0
+        # Use Alpaca's actual P&L if available (includes spread/slippage), otherwise calculate
+        if alpaca_pnl is not None:
+            # Alpaca tracks the TRUE entry price including spread
+            pnl = alpaca_pnl
+            pnl_pct = (actual_exit_price - alpaca_entry_price) / alpaca_entry_price if alpaca_entry_price > 0 else 0
+        else:
+            # Fallback to calculated P&L
+            pnl = (actual_exit_price - pos.entry_price) * pos.qty
+            pnl_pct = (actual_exit_price - pos.entry_price) / pos.entry_price if pos.entry_price > 0 else 0
 
         # Update position with actual values
         pos.current_price = actual_exit_price
@@ -1070,6 +1085,7 @@ class AsyncCryptoHFT:
         asyncio.create_task(self.update_volatility_map())
         asyncio.create_task(self.sync_positions_task())
         asyncio.create_task(self.update_dvol_task())  # DVOL (Crypto VIX) monitoring
+        asyncio.create_task(create_hot_reload_task(self.ml_engine, check_interval=60.0))  # Hot-reload params every 60s
 
         # Initialize with current prices
         await self.initialize_prices()
