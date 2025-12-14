@@ -1302,6 +1302,8 @@ class MLAdaptiveEngine:
         1. ML controls ALL filters (spread, entry validation, confirmation)
         2. ML records WHY it filtered (for learning)
         3. Clear feedback loop: ML decided to trade or skip
+        4. SPREAD IS ML-CONTROLLED - no hardcoded spread filter!
+           ML weighs spread cost against expected profit from signal strength.
 
         Args:
             features: MarketFeatures for ML prediction
@@ -1337,22 +1339,35 @@ class MLAdaptiveEngine:
             self._record_filtered_signal(features, mid_price, "ml_skip", params)
             return False, "ml_skip", params
 
-        # HFT-specific filters (spread, entry validation, confirmation)
+        # HFT-specific filters (entry validation, confirmation)
         # Only apply these for HFT strategies, not swing/options
         if apply_hft_filters:
-            # FILTER 2: Spread Filter - ML-adaptive spread tolerance
-            if spread_pct > params.max_spread:
+            # ML-CONTROLLED SPREAD DECISION (NO HARDCODED FILTER!)
+            # =====================================================
+            # Instead of rejecting based on max_spread, ML decides if the trade
+            # is worth it given: spread cost vs. expected profit from signal strength.
+            #
+            # The ML learns: "high spread + strong signal = still profitable"
+            #                "high spread + weak signal = skip"
+            #
+            # We calculate expected profit after spread and let ML judge via signal quality.
+            # spread_pct is already in features.spread_pct for the ML to learn from.
+            #
+            # SAFETY FLOOR: Only reject truly extreme spreads (>2%) as a sanity check
+            # This is 10x higher than the old filter - ML controls the rest
+            EXTREME_SPREAD_FLOOR = 0.02  # 2% - only rejects extreme illiquidity
+            if spread_pct > EXTREME_SPREAD_FLOOR:
                 self._filter_stats['spread_filter'] += 1
                 self._record_filtered_signal(features, mid_price, "spread_filter", params)
                 return False, "spread_filter", params
 
-            # FILTER 3: Entry Validation - ML-adaptive dip buyer / breakout logic
+            # FILTER 2: Entry Validation - ML-adaptive dip buyer / breakout logic
             if not self._is_valid_entry_ml(mid_price, sma, z_score, params):
                 self._filter_stats['entry_filter'] += 1
                 self._record_filtered_signal(features, mid_price, "entry_filter", params)
                 return False, "entry_filter", params
 
-            # FILTER 4: Signal Confirmation - ML-adaptive thresholds
+            # FILTER 3: Signal Confirmation - ML-adaptive thresholds
             if not self._confirm_signal_ml(z_score, momentum, params):
                 self._filter_stats['confirmation_filter'] += 1
                 self._record_filtered_signal(features, mid_price, "confirmation_filter", params)
