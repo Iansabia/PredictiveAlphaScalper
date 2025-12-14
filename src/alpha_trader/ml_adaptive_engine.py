@@ -1339,39 +1339,41 @@ class MLAdaptiveEngine:
             self._record_filtered_signal(features, mid_price, "ml_skip", params)
             return False, "ml_skip", params
 
-        # HFT-specific filters (entry validation, confirmation)
-        # Only apply these for HFT strategies, not swing/options
+        # =================================================================
+        # FULLY ML-CONTROLLED TRADING DECISION
+        # =================================================================
+        # ALL trading decisions are now made by the ML model. The model
+        # receives these as FEATURES (not gates):
+        #   - spread_pct (feature #17) - ML learns spread/profit tradeoff
+        #   - sma_distance (feature #18) - ML learns dip entry timing
+        #   - ofi_zscore (feature #15) - ML learns signal strength
+        #   - momentum (features #10-11) - ML learns trend confirmation
+        #
+        # The ONLY hardcoded check is an extreme safety floor for illiquidity.
+        # =================================================================
+
         if apply_hft_filters:
-            # ML-CONTROLLED SPREAD DECISION (NO HARDCODED FILTER!)
-            # =====================================================
-            # Instead of rejecting based on max_spread, ML decides if the trade
-            # is worth it given: spread cost vs. expected profit from signal strength.
-            #
-            # The ML learns: "high spread + strong signal = still profitable"
-            #                "high spread + weak signal = skip"
-            #
-            # We calculate expected profit after spread and let ML judge via signal quality.
-            # spread_pct is already in features.spread_pct for the ML to learn from.
-            #
-            # SAFETY FLOOR: Only reject truly extreme spreads (>2%) as a sanity check
-            # This is 10x higher than the old filter - ML controls the rest
-            EXTREME_SPREAD_FLOOR = 0.02  # 2% - only rejects extreme illiquidity
+            # SAFETY FLOOR ONLY: Reject extreme illiquidity (>5% spread)
+            # This is a sanity check, not a filter. Real markets never have 5% spreads
+            # unless something is seriously wrong (exchange outage, flash crash, etc.)
+            EXTREME_SPREAD_FLOOR = 0.05  # 5% - only rejects exchange problems
             if spread_pct > EXTREME_SPREAD_FLOOR:
                 self._filter_stats['spread_filter'] += 1
                 self._record_filtered_signal(features, mid_price, "spread_filter", params)
                 return False, "spread_filter", params
 
-            # FILTER 2: Entry Validation - ML-adaptive dip buyer / breakout logic
-            if not self._is_valid_entry_ml(mid_price, sma, z_score, params):
-                self._filter_stats['entry_filter'] += 1
-                self._record_filtered_signal(features, mid_price, "entry_filter", params)
-                return False, "entry_filter", params
-
-            # FILTER 3: Signal Confirmation - ML-adaptive thresholds
-            if not self._confirm_signal_ml(z_score, momentum, params):
-                self._filter_stats['confirmation_filter'] += 1
-                self._record_filtered_signal(features, mid_price, "confirmation_filter", params)
-                return False, "confirmation_filter", params
+            # NO MORE HARDCODED FILTERS!
+            # The ML model has already seen:
+            #   - spread_pct in features.spread_pct
+            #   - sma_distance in features.sma_distance
+            #   - z_score in features.ofi_zscore
+            #   - momentum in features.momentum_10, momentum_20
+            #
+            # If the ML's recommended_action was 'trade' (not 'skip'), it has
+            # already decided this trade is worth taking given all these factors.
+            #
+            # Old system: ML says trade -> hardcoded gates block -> ML never learns
+            # New system: ML sees ALL data -> ML decides -> ML learns from outcome
 
         # All filters passed - TRADE!
         self._filter_stats['passed'] += 1
