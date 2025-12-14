@@ -658,11 +658,18 @@ class AsyncCryptoHFT:
         exit_reason = None
 
         # =================================================================
-        # HFT EXIT HIERARCHY (order matters!)
+        # HFT EXIT HIERARCHY - FIXED LOGIC
         # =================================================================
+        # CRITICAL: TIMEOUT must be checked FIRST as a hard limit,
+        # not as an elif that can be skipped!
+
+        # 0. HARD TIMEOUT - Unconditional exit after max hold time
+        # This is the #1 rule for HFT: NEVER hold longer than timeout
+        if hold_time > timeout_seconds:
+            exit_reason = f"TIMEOUT {pnl_pct:.3%}"
 
         # 1. TAKE PROFIT - Hit micro target (0.08%)
-        if pnl_pct >= tp_pct:
+        elif pnl_pct >= tp_pct:
             exit_reason = f"TP +{pnl_pct:.3%}"
 
         # 2. STOP LOSS - Hard stop (0.12%)
@@ -670,34 +677,27 @@ class AsyncCryptoHFT:
             exit_reason = f"SL {pnl_pct:.3%}"
 
         # 3. TRAILING STOP - Lock in profits early (activate at 0.05%)
-        elif pnl_pct >= trail_activation:
-            if drawdown_from_high >= trail_pct:
-                exit_reason = f"TRAIL +{pnl_pct:.3%}"
+        elif pnl_pct >= trail_activation and drawdown_from_high >= trail_pct:
+            exit_reason = f"TRAIL +{pnl_pct:.3%}"
 
-        # 4. SCRATCH EXIT - After time decay, take any tiny profit
+        # 4. BREAKEVEN EXIT - After 75% of timeout, exit at breakeven or better
+        # Check this BEFORE mean reversion so profitable exits happen
+        elif hold_time > timeout_seconds * 0.75 and pnl_pct >= 0:
+            exit_reason = f"BREAKEVEN +{pnl_pct:.3%}"
+
+        # 5. SCRATCH EXIT - After time decay, take any tiny profit
         # "If can't get the win, scratch out to avoid losses"
         elif hold_time > time_decay_start and pnl_pct >= scratch_threshold:
             exit_reason = f"SCRATCH +{pnl_pct:.3%}"
 
-        # 5. MEAN REVERSION EXIT - Entry signal reversed, edge is gone
+        # 6. MEAN REVERSION EXIT - Entry signal reversed, edge is gone
         # If we entered on a positive z-score but it's now negative, exit
-        elif state and hold_time > 10:  # Give at least 10s before checking
-            entry_z = pos.entry_z_score  # Now a proper field in Position
+        elif state and hold_time > 10:
+            entry_z = pos.entry_z_score
             if entry_z > 0 and state.z_score < -0.5:
-                # Signal flipped bearish - exit regardless of P&L
                 exit_reason = f"REVERT {pnl_pct:.3%}"
             elif entry_z < 0 and state.z_score > 0.5:
-                # Signal flipped bullish (for shorts)
                 exit_reason = f"REVERT {pnl_pct:.3%}"
-
-        # 6. TIMEOUT - Hard exit after max hold (90s for crypto HFT)
-        # Better to scratch/small loss than hold indefinitely
-        elif hold_time > timeout_seconds:
-            exit_reason = f"TIMEOUT {pnl_pct:.3%}"
-
-        # 7. BREAKEVEN EXIT - After 75% of timeout, exit at breakeven or better
-        elif hold_time > timeout_seconds * 0.75 and pnl_pct >= 0:
-            exit_reason = f"BREAKEVEN +{pnl_pct:.3%}"
 
         if exit_reason:
             await self._close_position(symbol, exit_reason)

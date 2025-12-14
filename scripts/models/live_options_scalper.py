@@ -1260,11 +1260,18 @@ class AsyncOptionsScalper:
         exit_reason = None
 
         # =================================================================
-        # OPTIONS SCALPING EXIT HIERARCHY (order matters!)
+        # OPTIONS SCALPING EXIT HIERARCHY - FIXED LOGIC
         # =================================================================
+        # CRITICAL: TIMEOUT must be checked FIRST as a hard limit!
+
+        # 0. HARD TIMEOUT - Unconditional exit after max hold time
+        # Theta decay means holding longer = losing more. Never exceed timeout!
+        if time_held > timeout_seconds:
+            exit_reason = f"TIMEOUT {pnl_pct:.1%}"
+            logger.info(f"TIMEOUT {underlying}: {time_held:.0f}s > {timeout_seconds}s")
 
         # 1. TAKE PROFIT - Quick capture (5% for options)
-        if pnl_pct >= tp_pct:
+        elif pnl_pct >= tp_pct:
             exit_reason = f"TP +{pnl_pct:.1%}"
             logger.info(f"TP {underlying}: {pnl_pct:.1%} >= {tp_pct:.1%}")
 
@@ -1274,12 +1281,17 @@ class AsyncOptionsScalper:
             logger.info(f"SL {underlying}: {pnl_pct:.1%} <= -{sl_pct:.1%}")
 
         # 3. TRAILING STOP - Lock in profits early (activate at 4%)
-        elif pnl_pct >= trail_activation:
-            if drawdown_from_high >= trail_pct:
-                exit_reason = f"TRAIL +{pnl_pct:.1%}"
-                logger.info(f"TRAIL {underlying}: drawdown {drawdown_from_high:.1%} from peak")
+        elif pnl_pct >= trail_activation and drawdown_from_high >= trail_pct:
+            exit_reason = f"TRAIL +{pnl_pct:.1%}"
+            logger.info(f"TRAIL {underlying}: drawdown {drawdown_from_high:.1%} from peak")
 
-        # 4. THETA DECAY EXIT - After time decay starts, lower TP target
+        # 4. BREAKEVEN EXIT - After 75% of timeout, exit at breakeven or better
+        # Check this BEFORE time decay checks so we capture profits
+        elif time_held > timeout_seconds * 0.75 and pnl_pct >= 0:
+            exit_reason = f"BREAKEVEN +{pnl_pct:.1%}"
+            logger.info(f"BREAKEVEN {underlying}: {pnl_pct:.1%} after {time_held:.0f}s")
+
+        # 5. THETA DECAY EXIT - After time decay starts, lower TP target
         # Options lose value over time, so lower expectations as hold time increases
         elif time_held > time_decay_start:
             # Calculate decayed target (starts at tp_pct, decays to scratch_threshold)
@@ -1289,16 +1301,14 @@ class AsyncOptionsScalper:
             if pnl_pct >= decayed_target:
                 exit_reason = f"THETA_EXIT +{pnl_pct:.1%}"
                 logger.info(f"THETA EXIT {underlying}: {pnl_pct:.1%} >= decayed target {decayed_target:.1%}")
-
-        # 5. SCRATCH EXIT - Take tiny profit after time decay to avoid loss
-        elif time_held > time_decay_start and pnl_pct >= scratch_threshold:
-            exit_reason = f"SCRATCH +{pnl_pct:.1%}"
-            logger.info(f"SCRATCH {underlying}: {pnl_pct:.1%} after {time_held:.0f}s")
+            # Also check for scratch exit within this block
+            elif pnl_pct >= scratch_threshold:
+                exit_reason = f"SCRATCH +{pnl_pct:.1%}"
+                logger.info(f"SCRATCH {underlying}: {pnl_pct:.1%} after {time_held:.0f}s")
 
         # 6. MOMENTUM REVERSAL - Exit if underlying momentum flips
         # If we entered on bullish momentum but it's now bearish, edge is gone
-        elif time_held > 30:  # Give at least 30s before checking
-            # Get current underlying momentum using existing calculation
+        elif time_held > 30:
             current_momentum = self._calculate_momentum(underlying)
             entry_momentum = pos.entry_momentum
 
@@ -1310,17 +1320,6 @@ class AsyncOptionsScalper:
             elif pos.contract.option_type == 'put' and entry_momentum < 0 and current_momentum > 0.001:
                 exit_reason = f"REVERT {pnl_pct:.1%}"
                 logger.info(f"REVERT {underlying}: PUT momentum flipped from {entry_momentum:.3%} to {current_momentum:.3%}")
-
-        # 7. TIMEOUT - Hard exit after max hold (5 min for options scalping)
-        # Theta decay means holding longer = losing more
-        elif time_held > timeout_seconds:
-            exit_reason = f"TIMEOUT {pnl_pct:.1%}"
-            logger.info(f"TIMEOUT {underlying}: {time_held:.0f}s > {timeout_seconds}s")
-
-        # 8. BREAKEVEN EXIT - After 75% of timeout, exit at breakeven or better
-        elif time_held > timeout_seconds * 0.75 and pnl_pct >= 0:
-            exit_reason = f"BREAKEVEN +{pnl_pct:.1%}"
-            logger.info(f"BREAKEVEN {underlying}: {pnl_pct:.1%} after {time_held:.0f}s")
 
         # 9. END OF DAY - Close all by 3:45 PM (avoid 0DTE theta acceleration)
         elif datetime.now().hour == 15 and datetime.now().minute >= 45:
