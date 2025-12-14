@@ -1,7 +1,7 @@
 {
-  "generated": "2025-12-12 17:30:00.000000",
+  "generated": "2025-12-14 00:00:00.000000",
   "strategy": "crypto_hft",
-  "note": "MANUAL OVERRIDE - Realistic HFT parameters for 15-min window",
+  "note": "TRUE HFT PARAMETERS - Micro targets, fast exits, 90 second max hold",
   "symbols": [
     "BTC/USD",
     "ETH/USD",
@@ -15,25 +15,28 @@
     "BCH/USD"
   ],
   "parameters": {
-    "z_score_thresh": 2.0,
-    "ofi_window": 40,
-    "signal_threshold": 0.50,
-    "momentum_window": 60,
-    "volume_multiplier": 1.3,
-    "take_profit": 0.0075,
-    "stop_loss": 0.005,
-    "trailing_pct": 0.004,
-    "trailing_activation": 0.005,
-    "rsi_oversold": 25,
-    "rsi_overbought": 75,
-    "max_spread_normal": 0.0025,
-    "max_spread_high": 0.006
+    "z_score_thresh": 1.8,
+    "ofi_window": 52,
+    "signal_threshold": 0.35,
+    "momentum_window": 50,
+    "volume_multiplier": 1.5,
+    "take_profit": 0.0008,
+    "stop_loss": 0.0012,
+    "trailing_pct": 0.0004,
+    "trailing_activation": 0.0005,
+    "timeout_seconds": 90,
+    "scratch_threshold": 0.0002,
+    "rsi_oversold": 30,
+    "rsi_overbought": 70,
+    "max_spread_normal": 0.002,
+    "max_spread_high": 0.004
   },
   "rationale": {
-    "take_profit": "0.75% achievable in 15 mins during normal crypto volatility",
-    "stop_loss": "0.5% keeps 1.5:1 reward/risk ratio",
-    "trailing_pct": "0.4% trail locks in profits on runners",
-    "trailing_activation": "0.5% - activate trailing once 0.5% profit",
-    "timeout_note": "Code uses 600s (10min) - consider extending to 900s (15min)"
+    "take_profit": "0.08% (8 basis points) - micro target for HFT",
+    "stop_loss": "0.12% - tight stop, 1.5:1 reward/risk",
+    "trailing_pct": "0.04% - micro trail to lock profits",
+    "trailing_activation": "0.05% - activate trail early",
+    "timeout_seconds": "90s MAX HOLD - this is HFT not swing trading!",
+    "scratch_threshold": "0.02% - exit at tiny profit after 45s time decay"
   }
 }
