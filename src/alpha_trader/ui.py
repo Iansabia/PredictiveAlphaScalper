@@ -293,7 +293,8 @@ class TerminalDashboard:
             self._render(),
             console=self.console,
             refresh_per_second=2,
-            transient=False
+            screen=True,  # Use alternate screen (like vim/htop) - prevents glitching
+            transient=True  # Don't keep frame history
         )
         self.live.start()
         return self
@@ -309,7 +310,8 @@ class TerminalDashboard:
             self._render(),
             console=self.console,
             refresh_per_second=2,
-            transient=False
+            screen=True,  # Use alternate screen (like vim/htop) - prevents glitching
+            transient=True  # Don't keep frame history
         )
         self.live.start()
 
@@ -631,12 +633,15 @@ class TerminalDashboard:
             if actual_pnl is not None:
                 pnl = actual_pnl
             else:
-                # For options, multiply by 100 (contract multiplier)
-                multiplier = 100 if len(str(side)) > 3 else 1  # Rough heuristic
-                pnl = (current_price - entry_price) * qty * multiplier if side.lower() in ['long', 'call', 'put'] else (entry_price - current_price) * qty * multiplier
+                # For options (CALL/PUT), multiply by 100 (contract multiplier)
+                # For crypto/stocks (LONG/SHORT), no multiplier needed
+                is_option = side.lower() in ['call', 'put']
+                multiplier = 100 if is_option else 1
+                pnl = (current_price - entry_price) * qty * multiplier if side.lower() in ['long', 'call'] else (entry_price - current_price) * qty * multiplier
 
             if actual_pnl_pct is not None:
-                pnl_pct = actual_pnl_pct * 100  # Convert decimal to percentage
+                # actual_pnl_pct comes as decimal (0.0135 = 1.35%), convert to display %
+                pnl_pct = actual_pnl_pct * 100
             else:
                 pnl_pct = ((current_price / entry_price) - 1) * 100 if entry_price > 0 else 0
 
