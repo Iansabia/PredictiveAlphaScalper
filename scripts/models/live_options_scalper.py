@@ -425,35 +425,62 @@ class AsyncOptionsScalper:
                     f"strategy={options_signal.strategy_type}"
                 )
 
-                # Determine if trade should proceed
-                options_approved = True
+                # ======== STRICT ML FILTER ========
+                # Only approve trades that pass Options Neural Engine criteria
+                options_approved = False
+                rejection_reason = "default_reject"
 
-                # Skip if options neural engine says skip
-                if options_signal.recommended_action == 'skip':
-                    logger.info(
-                        f"OPTIONS NEURAL SKIP: {symbol} | "
-                        f"conf={options_signal.confidence:.2%} "
-                        f"agreement={options_signal.model_agreement:.2%}"
-                    )
-                    options_approved = False
+                # Track ML evaluation in dashboard
+                self.dashboard.ml_engine_stats['ml_evaluations'] += 1
 
-                # HIGH IV regime special handling - prefer vol selling
+                # RULE 1: Must have explicit enter signal (not skip/hold)
+                if options_signal.recommended_action not in ['enter_long', 'enter_short']:
+                    rejection_reason = f"action={options_signal.recommended_action}"
+                    logger.info(f"ML SKIP: {symbol} | {rejection_reason}")
+                    self.dashboard.ml_engine_stats['ml_skips'] += 1
+
+                # RULE 2: Must have minimum confidence (50%)
+                elif options_signal.confidence < 0.50:
+                    rejection_reason = f"low_conf={options_signal.confidence:.0%}"
+                    logger.info(f"ML SKIP: {symbol} | {rejection_reason}")
+                    self.dashboard.ml_engine_stats['ml_skips'] += 1
+
+                # RULE 3: HIGH IV regime is BEST - always approve vol selling
                 elif options_signal.vol_regime in [VolatilityRegime.HIGH, VolatilityRegime.EXTREME]:
                     if options_signal.strategy_type == 'vol_sell':
-                        logger.info(f"HIGH IV OPPORTUNITY: {symbol} | IV Rank={options_signal.feature_importance.get('iv_rank', 0)*100:.0f}")
+                        logger.info(f"ML PASS: {symbol} | HIGH IV OPPORTUNITY - vol_sell approved")
                         options_approved = True
+                        self.dashboard.ml_engine_stats['ml_passes'] += 1
+                    elif options_signal.confidence >= 0.70:
+                        logger.info(f"ML PASS: {symbol} | HIGH IV + high conf={options_signal.confidence:.0%}")
+                        options_approved = True
+                        self.dashboard.ml_engine_stats['ml_passes'] += 1
                     else:
-                        logger.info(f"HIGH IV CAUTION: {symbol} | Buying vol in high IV regime, proceeding with care")
-                        # Still allow, but could tighten stops
+                        rejection_reason = "high_iv_but_low_conf_for_vol_buy"
+                        logger.info(f"ML SKIP: {symbol} | {rejection_reason}")
+                        self.dashboard.ml_engine_stats['ml_skips'] += 1
 
-                # Log strong confirmations
-                elif options_signal.confidence > 0.6:
-                    logger.info(
-                        f"OPTIONS NEURAL CONFIRM: {symbol} | "
-                        f"conf={options_signal.confidence:.2%} "
-                        f"preferred_delta={options_signal.preferred_delta} "
-                        f"preferred_dte={options_signal.preferred_dte}"
-                    )
+                # RULE 4: ELEVATED IV - approve with good confidence
+                elif options_signal.vol_regime == VolatilityRegime.ELEVATED:
+                    if options_signal.confidence >= 0.60:
+                        logger.info(f"ML PASS: {symbol} | ELEVATED IV + conf={options_signal.confidence:.0%}")
+                        options_approved = True
+                        self.dashboard.ml_engine_stats['ml_passes'] += 1
+                    else:
+                        rejection_reason = f"elevated_iv_low_conf={options_signal.confidence:.0%}"
+                        logger.info(f"ML SKIP: {symbol} | {rejection_reason}")
+                        self.dashboard.ml_engine_stats['ml_skips'] += 1
+
+                # RULE 5: NORMAL/LOW IV - need very high confidence (our backtest showed these lose money)
+                else:
+                    if options_signal.confidence >= 0.75:
+                        logger.info(f"ML PASS: {symbol} | {options_signal.vol_regime.value} IV but very high conf={options_signal.confidence:.0%}")
+                        options_approved = True
+                        self.dashboard.ml_engine_stats['ml_passes'] += 1
+                    else:
+                        rejection_reason = f"{options_signal.vol_regime.value}_iv_low_conf={options_signal.confidence:.0%}"
+                        logger.info(f"ML SKIP: {symbol} | {rejection_reason} (backtest shows normal IV trades lose)")
+                        self.dashboard.ml_engine_stats['ml_skips'] += 1
 
                 if options_approved:
                     logger.info(f"SIGNAL APPROVED: {signal.underlying} - executing trade...")
