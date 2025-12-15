@@ -1,15 +1,15 @@
 {
   "strategy_type": "options_scalper",
-  "saved_at": "2025-12-12T15:54:33.968109",
+  "saved_at": "2025-12-15T11:22:32.719579",
   "min_hold_seconds": 15,
   "min_trade_interval_seconds": 15,
   "update_reason": "initial",
   "update_history": [],
   "stats_summary": {
-    "total_trades": 16,
+    "total_trades": 0,
     "error_rate": 0.0,
-    "win_rate": 0.375,
+    "win_rate": 0.0,
     "timeout_rate": 0.0,
-    "total_pnl": 11.999999999999947
+    "total_pnl": 0.0
   }
 }

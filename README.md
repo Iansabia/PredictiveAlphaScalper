@@ -54,15 +54,19 @@ Market Data (Quotes/Trades)
 
 ## Trading Strategies
 
-### 5 Live Trading Models
+### 9 Live Trading Models
 
-| Model | Type | Market | Hours |
-|-------|------|--------|-------|
-| `live_quant_hft.py` | HFT Scalping | Stocks | Market Hours |
-| `live_crypto_hft.py` | HFT Scalping | Crypto | 24/7 |
-| `live_options_scalper.py` | Options | Stocks | Market Hours |
-| `live_crypto_swing.py` | Swing Trading | Crypto | 24/7 |
-| `live_stock_swing.py` | Swing Trading | Stocks | Market Hours |
+| Model | Type | Market | Hours | Exchange |
+|-------|------|--------|-------|----------|
+| `live_quant_hft.py` | HFT Scalping | Stocks | Market Hours | Alpaca |
+| `live_crypto_hft.py` | HFT Scalping | Crypto | 24/7 | Alpaca |
+| `live_options_scalper.py` | Options Scalping | Stocks | Market Hours | Alpaca |
+| `live_crypto_options.py` | IV Surface Arb | Crypto Options | 24/7 | Deribit |
+| `live_options_hft.py` | Options HFT Scalping | Crypto Options | 24/7 | Deribit |
+| `run_alpha_engine.py` | Vol Selling (Straddles) | Crypto Options | 24/7 | Deribit |
+| `live_funding_arb.py` | Funding Rate Arb | Crypto Perps | 24/7 | Deribit |
+| `live_crypto_swing.py` | Swing Trading | Crypto | 24/7 | Alpaca |
+| `live_stock_swing.py` | Swing Trading | Stocks | Market Hours | Alpaca |
 
 ### Strategy Features
 
@@ -72,6 +76,53 @@ All strategies include:
 - **Adaptive Monitor** - Rule-based parameter tuning
 - **Rich Dashboard** - Terminal UI with live metrics
 - **Graceful Shutdown** - Clean position handling on exit
+
+### Deribit Options Traders
+
+Three specialized Deribit options trading strategies:
+
+#### 1. Alpha Profit Engine (`run_alpha_engine.py`)
+Vol selling strategy targeting 0.5%+ daily returns via short straddles:
+- **Short Straddles** - Sell ATM call + put to collect theta
+- **Delta Hedging** - Auto-hedge with perpetuals when delta > 0.3
+- **Real-time Streaming** - WebSocket P&L updates
+- **Greeks Dashboard** - Live delta, theta, gamma, vega display
+- **15-minute Scans** - Checks for new opportunities periodically
+
+```bash
+python scripts/run_alpha_engine.py           # Paper trading
+python scripts/run_alpha_engine.py --live    # Live trading on testnet
+```
+
+#### 2. HFT Options Scalping (`live_options_hft.py`)
+Fast options scalping with multiple strategies:
+- **IV Mean Reversion** - Fade IV spikes > 2 std from mean
+- **Gamma Scalping** - Trade gamma with delta hedging
+- **Momentum Calls/Puts** - Trend-following options plays
+- **0DTE Scalping** - Same-day expiry premium capture
+- **Real-time Streaming** - Live P&L and Greeks updates
+- **1-minute Scans** - Rapid opportunity detection
+
+```bash
+python scripts/models/live_options_hft.py           # Paper trading
+python scripts/models/live_options_hft.py --live    # Live trading
+```
+
+#### 3. Crypto Options IV Arb (`live_crypto_options.py`)
+IV surface arbitrage strategy:
+- **GARCH Volatility Forecasting** - Predicts future realized volatility
+- **IV Surface Analysis** - Detects mispriced options vs model IV
+- **DVOL Tracking** - Monitors crypto VIX for regime detection
+- **Delta Hedging** - Market-neutral exposure via perpetuals
+- **Greek Limits** - Position sizing by delta, gamma, vega exposure
+
+### Funding Rate Arbitrage
+
+The `live_funding_arb.py` model captures crypto funding rates:
+- **Basis Monitoring** - Tracks spot/perp price differential
+- **Cross-Exchange Arb** - Finds best funding rates across venues
+- **Risk Controls** - Position limits and liquidation buffers
+- **Auto-Rebalancing** - Maintains delta-neutral hedge
 
 ---
 
@@ -97,9 +148,15 @@ pip install -r requirements.txt
 Create a `.env` file:
 
 ```bash
+# Alpaca (Stocks, Stock Options, Crypto HFT)
 ALPACA_API_KEY=your_api_key
 ALPACA_SECRET_KEY=your_secret_key
 ALPACA_PAPER=true  # Set to false for live trading
+
+# Deribit (Crypto Options - Optional)
+DERIBIT_API_KEY=your_deribit_key
+DERIBIT_API_SECRET=your_deribit_secret
+DERIBIT_TESTNET=true  # Set to false for live trading
 ```
 
 ### 3. Train Neural Models (Optional)
@@ -116,12 +173,22 @@ python scripts/training/train_neural_models.py
 # Activate environment
 source venv/bin/activate
 
-# Run any strategy
-python scripts/models/live_crypto_hft.py      # 24/7 Crypto HFT
-python scripts/models/live_quant_hft.py       # Stock HFT
-python scripts/models/live_options_scalper.py # Options Scalping
-python scripts/models/live_crypto_swing.py    # Crypto Swing
-python scripts/models/live_stock_swing.py     # Stock Swing
+# Alpaca Strategies
+python scripts/models/live_crypto_hft.py       # 24/7 Crypto HFT
+python scripts/models/live_quant_hft.py        # Stock HFT
+python scripts/models/live_options_scalper.py  # Options Scalping
+python scripts/models/live_crypto_swing.py     # Crypto Swing
+python scripts/models/live_stock_swing.py      # Stock Swing
+
+# Deribit Options Strategies (Real-time Streaming)
+python scripts/run_alpha_engine.py             # Vol Selling (Short Straddles)
+python scripts/models/live_options_hft.py      # Options HFT Scalping
+python scripts/models/live_crypto_options.py   # IV Surface Arb
+python scripts/models/live_funding_arb.py      # Funding Rate Arb
+
+# Add --live flag for live trading (default is paper)
+python scripts/run_alpha_engine.py --live
+python scripts/models/live_options_hft.py --live
 ```
 
 ---
@@ -131,23 +198,33 @@ python scripts/models/live_stock_swing.py     # Stock Swing
 ```
 PredictiveAlphaScalper/
 ├── src/
-│   └── alpha_trader/           # Core trading engine
-│       ├── neural_alpha_engine.py   # Neural ensemble (VAR-NN, Transformer, PPO)
-│       ├── neural_models.py         # PyTorch model definitions
-│       ├── ml_adaptive_engine.py    # Real-time ML adaptation
-│       ├── adaptive_monitor.py      # Rule-based parameter tuning
-│       ├── news_client.py           # Alpaca News API client
-│       ├── dashboard.py             # Rich terminal dashboard
-│       ├── risk_controls.py         # Position/risk management
-│       ├── execution.py             # Order execution
-│       ├── stream.py                # WebSocket data streaming
-│       └── ui.py                    # Terminal UI components
+│   ├── alpha_trader/           # Core trading engine
+│   │   ├── neural_alpha_engine.py   # Neural ensemble (VAR-NN, Transformer, PPO)
+│   │   ├── neural_models.py         # PyTorch model definitions
+│   │   ├── ml_adaptive_engine.py    # Real-time ML adaptation
+│   │   ├── adaptive_monitor.py      # Rule-based parameter tuning
+│   │   ├── garch_model.py           # GARCH volatility forecasting
+│   │   ├── dvol_tracker.py          # Crypto VIX (DVOL) monitoring
+│   │   ├── vol_surface.py           # IV surface analysis
+│   │   ├── news_client.py           # Alpaca News API client
+│   │   ├── dashboard.py             # Rich terminal dashboard
+│   │   ├── risk_controls.py         # Position/risk management
+│   │   ├── execution.py             # Order execution
+│   │   ├── stream.py                # WebSocket data streaming
+│   │   └── ui.py                    # Terminal UI components
+│   │
+│   ├── trading/                # Exchange integrations
+│   │   └── deribit_client.py        # Deribit API client (options)
 │
 ├── scripts/
+│   ├── run_alpha_engine.py         # Vol selling (short straddles)
 │   ├── models/                 # Live trading scripts
 │   │   ├── live_quant_hft.py
 │   │   ├── live_crypto_hft.py
 │   │   ├── live_options_scalper.py
+│   │   ├── live_options_hft.py     # Deribit HFT options scalping
+│   │   ├── live_crypto_options.py  # Deribit options IV arb
+│   │   ├── live_funding_arb.py     # Funding rate arbitrage
 │   │   ├── live_crypto_swing.py
 │   │   └── live_stock_swing.py
 │   ├── optimization/           # Parameter optimization

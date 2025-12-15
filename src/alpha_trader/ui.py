@@ -101,6 +101,51 @@ class CryptoAlphaDisplayData:
 
 
 @dataclass
+class OptionsDisplayData:
+    """Container for options trading display data"""
+    # Capital and P&L
+    capital: float = 100000.0
+    total_exposure: float = 0.0
+    exposure_pct: float = 0.0
+    daily_pnl: float = 0.0
+    total_pnl: float = 0.0
+    expected_daily_return: float = 0.0
+
+    # Position summary
+    num_positions: int = 0
+    positions: Dict[str, Any] = field(default_factory=dict)
+
+    # Greeks (aggregate)
+    total_delta: float = 0.0
+    total_gamma: float = 0.0
+    total_theta: float = 0.0
+    total_vega: float = 0.0
+
+    # IV data
+    btc_iv: float = 50.0
+    eth_iv: float = 50.0
+    iv_percentile: float = 50.0
+    iv_regime: str = "normal"  # low, normal, high
+
+    # Strategy breakdown
+    vol_selling_pnl: float = 0.0
+    funding_pnl: float = 0.0
+    arb_pnl: float = 0.0
+
+    # Trade stats
+    total_trades: int = 0
+    winning_trades: int = 0
+    win_rate: float = 0.0
+
+    # Status
+    mode: str = "PAPER"  # PAPER or LIVE
+    last_scan: datetime = field(default_factory=datetime.now)
+    next_scan: datetime = field(default_factory=datetime.now)
+
+    last_update: datetime = field(default_factory=datetime.now)
+
+
+@dataclass
 class NeuralSignalData:
     """Container for neural engine signal data"""
     # VAR-NN OFI Predictor
@@ -281,6 +326,9 @@ class TerminalDashboard:
         # Crypto Alpha display data (DVOL, funding arb, vol surface)
         self.crypto_alpha_display = CryptoAlphaDisplayData()
         self.dte_history: deque = deque(maxlen=20)  # Recent DTE predictions
+
+        # Options display data
+        self.options_display = OptionsDisplayData()
 
         # Rich console and live display
         self.console = Console()
@@ -1927,3 +1975,576 @@ class TerminalDashboard:
                 text.append("░", style="dim")
 
         return text
+
+    # =========================================================================
+    # OPTIONS TRADING PANEL METHODS
+    # =========================================================================
+
+    def update_options(
+        self,
+        capital: float = None,
+        total_exposure: float = None,
+        daily_pnl: float = None,
+        total_pnl: float = None,
+        expected_daily_return: float = None,
+        num_positions: int = None,
+        positions: Dict = None,
+        total_delta: float = None,
+        total_theta: float = None,
+        btc_iv: float = None,
+        eth_iv: float = None,
+        iv_percentile: float = None,
+        total_trades: int = None,
+        winning_trades: int = None,
+        mode: str = None,
+        last_scan: datetime = None,
+        next_scan: datetime = None,
+        **kwargs
+    ):
+        """Update options display data"""
+        d = self.options_display
+
+        if capital is not None:
+            d.capital = capital
+        if total_exposure is not None:
+            d.total_exposure = total_exposure
+            d.exposure_pct = (total_exposure / d.capital * 100) if d.capital > 0 else 0
+        if daily_pnl is not None:
+            d.daily_pnl = daily_pnl
+        if total_pnl is not None:
+            d.total_pnl = total_pnl
+        if expected_daily_return is not None:
+            d.expected_daily_return = expected_daily_return
+        if num_positions is not None:
+            d.num_positions = num_positions
+        if positions is not None:
+            d.positions = positions
+        if total_delta is not None:
+            d.total_delta = total_delta
+        if total_theta is not None:
+            d.total_theta = total_theta
+        if btc_iv is not None:
+            d.btc_iv = btc_iv
+        if eth_iv is not None:
+            d.eth_iv = eth_iv
+        if iv_percentile is not None:
+            d.iv_percentile = iv_percentile
+        if total_trades is not None:
+            d.total_trades = total_trades
+        if winning_trades is not None:
+            d.winning_trades = winning_trades
+            d.win_rate = (winning_trades / total_trades * 100) if total_trades and total_trades > 0 else 0
+        if mode is not None:
+            d.mode = mode
+        if last_scan is not None:
+            d.last_scan = last_scan
+        if next_scan is not None:
+            d.next_scan = next_scan
+
+        d.last_update = datetime.now()
+
+        # Handle additional kwargs
+        for key, value in kwargs.items():
+            if hasattr(d, key):
+                setattr(d, key, value)
+
+    def _render_options_panel(self) -> Panel:
+        """Render the options trading panel"""
+        d = self.options_display
+
+        table = Table(show_header=False, box=None, padding=(0, 1))
+        table.add_column("Label", style="dim", width=14)
+        table.add_column("Value", width=18)
+        table.add_column("Extra", width=20)
+
+        # Mode indicator
+        mode_style = "bold yellow" if d.mode == "PAPER" else "bold red"
+        table.add_row(
+            Text("Mode", style="dim"),
+            Text(d.mode, style=mode_style),
+            Text(f"Target: 0.5%/day", style="cyan")
+        )
+
+        # Capital & Exposure
+        exp_style = "green" if d.exposure_pct < 50 else "yellow" if d.exposure_pct < 80 else "red"
+        table.add_row(
+            Text("Capital", style="dim"),
+            Text(f"${d.capital:,.0f}", style="bold white"),
+            Text(f"Exp: {d.exposure_pct:.0f}%", style=exp_style)
+        )
+
+        # P&L
+        pnl_style = "bold green" if d.daily_pnl >= 0 else "bold red"
+        pnl_pct = d.daily_pnl / d.capital * 100 if d.capital > 0 else 0
+        table.add_row(
+            Text("Daily P&L", style="dim"),
+            Text(f"${d.daily_pnl:+,.2f}", style=pnl_style),
+            Text(f"({pnl_pct:+.2f}%)", style=pnl_style)
+        )
+
+        # Expected return
+        exp_daily_dollars = d.capital * d.expected_daily_return / 100
+        table.add_row(
+            Text("Expected", style="dim"),
+            Text(f"{d.expected_daily_return:.2f}%/day", style="cyan"),
+            Text(f"(${exp_daily_dollars:,.0f}/day)", style="dim")
+        )
+
+        # Positions
+        table.add_row(
+            Text("Positions", style="dim"),
+            Text(f"{d.num_positions}", style="white"),
+            Text(f"${d.total_exposure:,.0f} deployed", style="dim")
+        )
+
+        # Greeks
+        delta_style = "green" if abs(d.total_delta) < 0.1 else "yellow" if abs(d.total_delta) < 0.3 else "red"
+        table.add_row(
+            Text("Delta/Theta", style="dim"),
+            Text(f"Δ {d.total_delta:+.2f}", style=delta_style),
+            Text(f"Θ ${d.total_theta:+.0f}/day", style="cyan")
+        )
+
+        # IV
+        iv_style = "green" if d.iv_percentile < 30 else "yellow" if d.iv_percentile < 70 else "red"
+        table.add_row(
+            Text("IV %ile", style="dim"),
+            Text(f"{d.iv_percentile:.0f}%", style=iv_style),
+            Text(f"BTC:{d.btc_iv:.0f} ETH:{d.eth_iv:.0f}", style="dim")
+        )
+
+        # Trade stats
+        win_style = "green" if d.win_rate >= 50 else "yellow" if d.win_rate >= 40 else "red"
+        table.add_row(
+            Text("Trades", style="dim"),
+            Text(f"{d.total_trades}", style="white"),
+            Text(f"Win: {d.win_rate:.0f}%", style=win_style)
+        )
+
+        # Timing
+        if d.next_scan:
+            time_to_scan = (d.next_scan - datetime.now()).total_seconds()
+            if time_to_scan > 0:
+                mins = int(time_to_scan // 60)
+                secs = int(time_to_scan % 60)
+                scan_text = f"Next: {mins}m {secs}s"
+            else:
+                scan_text = "Scanning..."
+        else:
+            scan_text = ""
+
+        table.add_row(
+            Text("Scan", style="dim"),
+            Text(scan_text, style="cyan"),
+            Text(d.last_scan.strftime("%H:%M:%S") if d.last_scan else "", style="dim")
+        )
+
+        return Panel(
+            table,
+            title="[bold cyan]Options Engine[/bold cyan]",
+            box=box.ROUNDED,
+            border_style="cyan"
+        )
+
+    def _render_options_positions_panel(self) -> Panel:
+        """Render options positions table"""
+        d = self.options_display
+
+        table = Table(box=box.SIMPLE, padding=(0, 1))
+        table.add_column("Strategy", style="cyan", width=15)
+        table.add_column("Symbol", style="white", width=6)
+        table.add_column("Size", justify="right", width=10)
+        table.add_column("P&L", justify="right", width=10)
+        table.add_column("Exp/Day", justify="right", width=8)
+
+        if d.positions:
+            for key, pos in d.positions.items():
+                strategy = pos.get('strategy', 'unknown')[:15]
+                symbol = pos.get('symbol', '?')[:6]
+                size = pos.get('size_usd', 0)
+                pnl = pos.get('current_pnl', 0)
+                exp_daily = pos.get('expected_daily', 0)
+
+                pnl_style = "green" if pnl >= 0 else "red"
+
+                table.add_row(
+                    strategy,
+                    symbol,
+                    f"${size:,.0f}",
+                    Text(f"${pnl:+,.0f}", style=pnl_style),
+                    f"{exp_daily:.2f}%"
+                )
+        else:
+            table.add_row(
+                Text("No positions", style="dim"),
+                "", "", "", ""
+            )
+
+        return Panel(
+            table,
+            title="[bold white]Positions[/bold white]",
+            box=box.ROUNDED,
+            border_style="white"
+        )
+
+
+class OptionsDashboard:
+    """
+    Dedicated dashboard for Deribit options trading.
+    Shows only options-relevant information: Greeks, IV, positions, P&L.
+    """
+
+    def __init__(self, title: str = "DERIBIT OPTIONS TRADER"):
+        self.title = title
+        self.console = Console()
+        self.live = None
+        self.start_time = datetime.now()
+
+        # Options-specific data
+        self.mode = "PAPER"
+        self.network = "TESTNET"
+        self.capital = 100000.0
+        self.daily_pnl = 0.0
+        self.total_pnl = 0.0
+        self.total_exposure = 0.0
+        self.expected_daily_return = 0.0
+
+        # Account balances
+        self.btc_equity = 0.0
+        self.eth_equity = 0.0
+        self.btc_price = 100000.0
+        self.eth_price = 4000.0
+
+        # Positions
+        self.positions: Dict[str, Dict] = {}
+        self.num_positions = 0
+
+        # Greeks (aggregate)
+        self.total_delta = 0.0
+        self.total_gamma = 0.0
+        self.total_theta = 0.0
+        self.total_vega = 0.0
+
+        # IV data
+        self.btc_iv = 50.0
+        self.eth_iv = 50.0
+        self.btc_dvol = 50.0
+        self.eth_dvol = 50.0
+
+        # Scan timing
+        self.last_scan: Optional[datetime] = None
+        self.next_scan: Optional[datetime] = None
+        self.scan_interval = 60  # seconds
+
+        # Activity log
+        self.activity_log: deque = deque(maxlen=15)
+
+        # Trade stats
+        self.total_trades = 0
+        self.winning_trades = 0
+
+    def start(self):
+        """Start the live dashboard"""
+        self.live = Live(
+            self._render(),
+            console=self.console,
+            refresh_per_second=2,
+            screen=True
+        )
+        self.live.start()
+
+    def stop(self):
+        """Stop the live dashboard"""
+        if self.live:
+            self.live.stop()
+            self.live = None
+
+    def log(self, message: str):
+        """Add message to activity log"""
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        self.activity_log.append(f"[{timestamp}] {message}")
+        if self.live:
+            self.live.update(self._render())
+
+    def update(self, **kwargs):
+        """Update dashboard data"""
+        for key, value in kwargs.items():
+            if hasattr(self, key):
+                setattr(self, key, value)
+        if self.live:
+            self.live.update(self._render())
+
+    def _render(self) -> Layout:
+        """Render the options-focused dashboard"""
+        layout = Layout()
+
+        # Simple layout: header, main body, footer
+        layout.split_column(
+            Layout(name="header", size=4),
+            Layout(name="body"),
+            Layout(name="footer", size=10)
+        )
+
+        # Body: left (account + greeks) | right (positions)
+        layout["body"].split_row(
+            Layout(name="left", ratio=2),
+            Layout(name="right", ratio=3)
+        )
+
+        # Left panel: account info stacked on greeks
+        layout["left"].split_column(
+            Layout(name="account", ratio=1),
+            Layout(name="greeks", ratio=1)
+        )
+
+        # Render sections
+        layout["header"].update(self._render_header())
+        layout["account"].update(self._render_account())
+        layout["greeks"].update(self._render_greeks())
+        layout["right"].update(self._render_positions())
+        layout["footer"].update(self._render_activity())
+
+        return layout
+
+    def _render_header(self) -> Panel:
+        """Render header with title and status"""
+        now = datetime.now()
+        uptime = now - self.start_time
+        uptime_str = str(uptime).split('.')[0]
+
+        header = Text()
+        header.append(f" {self.title} ", style="bold white on blue")
+        header.append(" | ")
+
+        # Mode
+        mode_style = "bold yellow" if self.mode == "PAPER" else "bold green"
+        header.append(f"{self.mode} ", style=mode_style)
+        header.append(f"({self.network}) ", style="dim")
+        header.append(" | ")
+
+        # Uptime
+        header.append(f"Up: {uptime_str} ", style="dim")
+        header.append(" | ")
+
+        # Next scan countdown
+        if self.next_scan:
+            time_to_scan = (self.next_scan - now).total_seconds()
+            if time_to_scan > 0:
+                mins = int(time_to_scan // 60)
+                secs = int(time_to_scan % 60)
+                header.append(f"Next scan: {mins}m {secs}s", style="cyan")
+            else:
+                header.append("Scanning...", style="yellow")
+        else:
+            header.append(now.strftime("%H:%M:%S"), style="dim")
+
+        return Panel(header, box=box.ROUNDED, style="blue")
+
+    def _render_account(self) -> Panel:
+        """Render account summary panel"""
+        table = Table(show_header=False, box=None, padding=(0, 1))
+        table.add_column("Label", style="dim", width=12)
+        table.add_column("Value", width=15)
+        table.add_column("Extra", width=15)
+
+        # Capital
+        table.add_row(
+            "Capital",
+            Text(f"${self.capital:,.0f}", style="bold white"),
+            ""
+        )
+
+        # Daily P&L
+        pnl_style = "bold green" if self.daily_pnl >= 0 else "bold red"
+        pnl_pct = self.daily_pnl / self.capital * 100 if self.capital > 0 else 0
+        table.add_row(
+            "Daily P&L",
+            Text(f"${self.daily_pnl:+,.2f}", style=pnl_style),
+            Text(f"({pnl_pct:+.2f}%)", style=pnl_style)
+        )
+
+        # Expected return
+        exp_dollars = self.capital * self.expected_daily_return / 100
+        table.add_row(
+            "Expected",
+            Text(f"{self.expected_daily_return:.2f}%/day", style="cyan"),
+            Text(f"(${exp_dollars:,.0f})", style="dim")
+        )
+
+        # Exposure
+        exp_pct = self.total_exposure / self.capital * 100 if self.capital > 0 else 0
+        exp_style = "green" if exp_pct < 50 else "yellow" if exp_pct < 80 else "red"
+        table.add_row(
+            "Exposure",
+            Text(f"${self.total_exposure:,.0f}", style="white"),
+            Text(f"({exp_pct:.0f}%)", style=exp_style)
+        )
+
+        # Deribit balances
+        btc_usd = self.btc_equity * self.btc_price
+        eth_usd = self.eth_equity * self.eth_price
+        table.add_row(
+            "BTC",
+            Text(f"{self.btc_equity:.4f}", style="orange1"),
+            Text(f"(${btc_usd:,.0f})", style="dim")
+        )
+        table.add_row(
+            "ETH",
+            Text(f"{self.eth_equity:.4f}", style="cyan"),
+            Text(f"(${eth_usd:,.0f})", style="dim")
+        )
+
+        return Panel(
+            table,
+            title="[bold cyan]Account[/bold cyan]",
+            box=box.ROUNDED,
+            border_style="cyan"
+        )
+
+    def _render_greeks(self) -> Panel:
+        """Render Greeks and IV panel"""
+        table = Table(show_header=False, box=None, padding=(0, 1))
+        table.add_column("Label", style="dim", width=12)
+        table.add_column("Value", width=12)
+        table.add_column("Extra", width=18)
+
+        # Delta
+        delta_style = "green" if abs(self.total_delta) < 0.1 else "yellow" if abs(self.total_delta) < 0.3 else "red"
+        table.add_row(
+            "Delta (Δ)",
+            Text(f"{self.total_delta:+.3f}", style=delta_style),
+            Text("< 0.1 = hedged", style="dim") if abs(self.total_delta) < 0.1 else ""
+        )
+
+        # Theta
+        theta_daily = self.total_theta * 24  # Rough daily estimate
+        theta_style = "green" if self.total_theta > 0 else "red"
+        table.add_row(
+            "Theta (Θ)",
+            Text(f"${self.total_theta:+.2f}/hr", style=theta_style),
+            Text(f"(${theta_daily:+.0f}/day)", style="dim")
+        )
+
+        # Gamma
+        table.add_row(
+            "Gamma (Γ)",
+            Text(f"{self.total_gamma:.4f}", style="white"),
+            ""
+        )
+
+        # Vega
+        table.add_row(
+            "Vega (ν)",
+            Text(f"${self.total_vega:.2f}", style="white"),
+            Text("per 1% IV move", style="dim")
+        )
+
+        # IV info
+        table.add_row(
+            "BTC IV",
+            Text(f"{self.btc_iv:.1f}%", style="orange1"),
+            Text(f"DVOL: {self.btc_dvol:.1f}", style="dim")
+        )
+        table.add_row(
+            "ETH IV",
+            Text(f"{self.eth_iv:.1f}%", style="cyan"),
+            Text(f"DVOL: {self.eth_dvol:.1f}", style="dim")
+        )
+
+        return Panel(
+            table,
+            title="[bold magenta]Greeks & IV[/bold magenta]",
+            box=box.ROUNDED,
+            border_style="magenta"
+        )
+
+    def _render_positions(self) -> Panel:
+        """Render positions table"""
+        table = Table(box=box.SIMPLE, padding=(0, 1), expand=True)
+        table.add_column("Position", style="cyan", width=25)
+        table.add_column("Size", justify="right", width=10)
+        table.add_column("Entry", justify="right", width=10)
+        table.add_column("P&L", justify="right", width=12)
+        table.add_column("Δ", justify="right", width=8)
+        table.add_column("Θ/day", justify="right", width=10)
+
+        if self.positions:
+            for key, pos in self.positions.items():
+                # Position name
+                strategy = pos.get('strategy', 'unknown')
+                symbol = pos.get('symbol', '?')
+                direction = pos.get('direction', '')
+                if 'straddle' in direction.lower():
+                    pos_name = f"{symbol} Straddle"
+                elif 'strangle' in direction.lower():
+                    pos_name = f"{symbol} Strangle"
+                else:
+                    pos_name = f"{strategy[:10]} {symbol}"
+
+                # Values
+                size = pos.get('size_usd', 0)
+                entry = pos.get('entry_price', 0)
+                pnl = pos.get('current_pnl', 0)
+                delta = pos.get('delta', 0)
+                theta = pos.get('theta', 0)
+                exp_daily = pos.get('expected_daily', 0)
+
+                pnl_style = "green" if pnl >= 0 else "red"
+
+                # Calculate expected theta in dollars
+                theta_daily = theta * 24 if theta else exp_daily * size / 100
+
+                table.add_row(
+                    pos_name[:25],
+                    f"${size:,.0f}",
+                    f"${entry:,.0f}" if entry > 100 else f"{entry:.4f}",
+                    Text(f"${pnl:+,.2f}", style=pnl_style),
+                    f"{delta:+.2f}" if delta else "-",
+                    f"${theta_daily:+.0f}"
+                )
+        else:
+            table.add_row(
+                Text("No open positions", style="dim"),
+                "", "", "", "", ""
+            )
+            table.add_row(
+                Text("Waiting for signals...", style="dim italic"),
+                "", "", "", "", ""
+            )
+
+        # Summary row
+        if self.positions:
+            total_pnl = sum(p.get('current_pnl', 0) for p in self.positions.values())
+            total_pnl_style = "bold green" if total_pnl >= 0 else "bold red"
+            table.add_row("", "", "", "", "", "")
+            table.add_row(
+                Text(f"TOTAL ({len(self.positions)} pos)", style="bold"),
+                f"${self.total_exposure:,.0f}",
+                "",
+                Text(f"${total_pnl:+,.2f}", style=total_pnl_style),
+                f"{self.total_delta:+.2f}",
+                f"${self.total_theta * 24:+.0f}"
+            )
+
+        return Panel(
+            table,
+            title=f"[bold white]Positions ({self.num_positions})[/bold white]",
+            box=box.ROUNDED,
+            border_style="white"
+        )
+
+    def _render_activity(self) -> Panel:
+        """Render activity log"""
+        lines = []
+        for entry in list(self.activity_log)[-8:]:
+            lines.append(Text(entry, style="dim"))
+
+        if not lines:
+            lines.append(Text("Waiting for activity...", style="dim italic"))
+
+        return Panel(
+            Group(*lines),
+            title="[bold yellow]Activity Log[/bold yellow]",
+            box=box.ROUNDED,
+            border_style="yellow"
+        )

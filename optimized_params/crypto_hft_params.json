@@ -1,7 +1,7 @@
 {
-  "generated": "2025-12-14 00:00:00.000000",
+  "generated": "2025-12-14 21:00:00.000000",
   "strategy": "crypto_hft",
-  "note": "TRUE HFT PARAMETERS - Micro targets, fast exits, 90 second max hold",
+  "note": "ALPACA-OPTIMIZED - Wider targets for retail latency, momentum following",
   "symbols": [
     "BTC/USD",
     "ETH/USD",
@@ -15,28 +15,36 @@
     "BCH/USD"
   ],
   "parameters": {
-    "z_score_thresh": 1.8,
-    "ofi_window": 52,
-    "signal_threshold": 0.35,
-    "momentum_window": 50,
-    "volume_multiplier": 1.5,
-    "take_profit": 0.0008,
-    "stop_loss": 0.0012,
-    "trailing_pct": 0.0004,
-    "trailing_activation": 0.0005,
-    "timeout_seconds": 90,
-    "scratch_threshold": 0.0002,
-    "rsi_oversold": 30,
-    "rsi_overbought": 70,
-    "max_spread_normal": 0.002,
-    "max_spread_high": 0.004
+    "z_score_thresh": 1.5,
+    "ofi_window": 40,
+    "signal_threshold": 0.30,
+    "momentum_window": 40,
+    "volume_multiplier": 1.3,
+    "take_profit": 0.0025,
+    "stop_loss": 0.0015,
+    "trailing_pct": 0.001,
+    "trailing_activation": 0.0015,
+    "timeout_seconds": 300,
+    "scratch_threshold": 0.0005,
+    "rsi_oversold": 35,
+    "rsi_overbought": 65,
+    "max_spread_normal": 0.003,
+    "max_spread_high": 0.006
   },
   "rationale": {
-    "take_profit": "0.08% (8 basis points) - micro target for HFT",
-    "stop_loss": "0.12% - tight stop, 1.5:1 reward/risk",
-    "trailing_pct": "0.04% - micro trail to lock profits",
-    "trailing_activation": "0.05% - activate trail early",
-    "timeout_seconds": "90s MAX HOLD - this is HFT not swing trading!",
-    "scratch_threshold": "0.02% - exit at tiny profit after 45s time decay"
+    "take_profit": "0.25% - More realistic for Alpaca latency, need fewer trades",
+    "stop_loss": "0.15% - Tighter than TP for positive expectancy (1.67:1 R/R)",
+    "trailing_pct": "0.1% - Trail to lock in profits",
+    "trailing_activation": "0.15% - Activate trail at halfway to TP",
+    "timeout_seconds": "5 min - Give trades time to develop on slower exchange",
+    "scratch_threshold": "0.05% - Exit at small profit after 2.5 min",
+    "z_score_thresh": "1.5 - Lower threshold = more signals",
+    "signal_threshold": "0.30 - More permissive signal acceptance"
+  },
+  "target": {
+    "daily_return": "0.5%",
+    "trades_per_day": "3-5",
+    "win_rate_needed": "50%",
+    "math": "3 trades @ 0.25% TP, 50% WR = (3 * 0.5 * 0.25%) - (3 * 0.5 * 0.15%) = 0.15% per cycle"
   }
 }

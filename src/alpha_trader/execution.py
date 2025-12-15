@@ -24,14 +24,14 @@ class AsyncExecutor:
         logger.info(f"Initialized AsyncExecutor (Paper: {paper})")
 
     async def submit_order(self, request: Any, trigger_time: Optional[datetime] = None) -> Optional[Any]:
-        """Submit an order asynchronously"""
+        """Submit an order asynchronously and wait for fill price"""
         try:
             loop = asyncio.get_event_loop()
             submission_start = datetime.now()
-            
+
             # Run the synchronous API call in a thread to avoid blocking the loop
             order = await loop.run_in_executor(None, self.client.submit_order, request)
-            
+
             # Calculate Latencies
             submit_time = (datetime.now() - submission_start).total_seconds() * 1000
             total_latency = 0.0
@@ -41,8 +41,34 @@ class AsyncExecutor:
                     total_latency = (datetime.now() - trigger_time.replace(tzinfo=None)).total_seconds() * 1000
                 except:
                     total_latency = (datetime.now() - trigger_time).total_seconds() * 1000
-                
-            logger.info(f"⚡ ORDER: {order.symbol} {order.side} | API: {submit_time:.1f}ms | Tick-to-Trade: {total_latency:.1f}ms")
+
+            # Poll for actual fill price if not immediately available (market orders)
+            filled_price = None
+            if order and hasattr(order, 'id'):
+                order_id = order.id
+
+                # Check if fill is already available
+                if hasattr(order, 'filled_avg_price') and order.filled_avg_price:
+                    filled_price = float(order.filled_avg_price)
+
+                # Poll for fill price if not available (market orders fill quickly)
+                if filled_price is None:
+                    for _ in range(5):  # Try up to 5 times over ~1 second
+                        await asyncio.sleep(0.2)
+                        try:
+                            updated_order = await loop.run_in_executor(
+                                None, self.client.get_order_by_id, order_id
+                            )
+                            if updated_order and hasattr(updated_order, 'filled_avg_price') and updated_order.filled_avg_price:
+                                filled_price = float(updated_order.filled_avg_price)
+                                # Update the order object with the fill info
+                                order = updated_order
+                                break
+                        except Exception as poll_err:
+                            logger.debug(f"Polling order {order_id}: {poll_err}")
+
+            fill_str = f" @ ${filled_price:.4f}" if filled_price else ""
+            logger.info(f"⚡ ORDER: {order.symbol} {order.side}{fill_str} | API: {submit_time:.1f}ms | Tick-to-Trade: {total_latency:.1f}ms")
             return order
         except Exception as e:
             logger.error(f"Failed to submit order: {e}")
@@ -134,11 +160,29 @@ class AsyncExecutor:
             filled_qty = None
 
             if order:
-                # Order object from close_position has filled_avg_price
+                order_id = order.id if hasattr(order, 'id') else None
+
+                # Check if fill info is already available
                 if hasattr(order, 'filled_avg_price') and order.filled_avg_price:
                     filled_price = float(order.filled_avg_price)
                 if hasattr(order, 'filled_qty') and order.filled_qty:
                     filled_qty = float(order.filled_qty)
+
+                # If no fill price yet, poll for it (market orders fill quickly)
+                if filled_price is None and order_id:
+                    for _ in range(5):  # Try up to 5 times over ~1 second
+                        await asyncio.sleep(0.2)
+                        try:
+                            updated_order = await loop.run_in_executor(
+                                None, self.client.get_order_by_id, order_id
+                            )
+                            if updated_order and hasattr(updated_order, 'filled_avg_price') and updated_order.filled_avg_price:
+                                filled_price = float(updated_order.filled_avg_price)
+                                if hasattr(updated_order, 'filled_qty') and updated_order.filled_qty:
+                                    filled_qty = float(updated_order.filled_qty)
+                                break
+                        except Exception as poll_err:
+                            logger.debug(f"Polling order {order_id}: {poll_err}")
 
                 logger.info(f"Closed position for {symbol} @ ${filled_price:.4f}" if filled_price else f"Closed position for {symbol}")
 

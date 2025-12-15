@@ -92,18 +92,18 @@ MAX_POSITIONS = 5
 TARGET_RISK_PER_TRADE = 25.0
 MAX_POSITION_USD = 2500.0
 
-# Signal Generation - OPTIMIZED via ML (Differential Evolution)
-SIGNAL_THRESHOLD = OPTIMIZED.get('signal_threshold', 0.386)
-OFI_WINDOW = int(OPTIMIZED.get('ofi_window', 52))
-Z_SCORE_THRESH = OPTIMIZED.get('z_score_thresh', 2.2)
-MOMENTUM_WINDOW = int(OPTIMIZED.get('momentum_window', 50))
-VOLUME_SPIKE_THRESH = OPTIMIZED.get('volume_multiplier', 1.62)
+# Signal Generation - ALPACA OPTIMIZED (more permissive for more trades)
+SIGNAL_THRESHOLD = OPTIMIZED.get('signal_threshold', 0.30)   # More permissive
+OFI_WINDOW = int(OPTIMIZED.get('ofi_window', 40))
+Z_SCORE_THRESH = OPTIMIZED.get('z_score_thresh', 1.5)        # Lower = more signals
+MOMENTUM_WINDOW = int(OPTIMIZED.get('momentum_window', 40))
+VOLUME_SPIKE_THRESH = OPTIMIZED.get('volume_multiplier', 1.3)
 
-# Risk Management - OPTIMIZED via ML
-TAKE_PROFIT_PCT = OPTIMIZED.get('take_profit', 0.0159)      # 1.59% target
-STOP_LOSS_PCT = OPTIMIZED.get('stop_loss', 0.0068)          # 0.68% stop
-TRAILING_PCT = OPTIMIZED.get('trailing_pct', 0.0047)        # 0.47% trailing
-TRAILING_ACTIVATION = OPTIMIZED.get('trailing_activation', 0.01)  # Activate trailing at 1%
+# Risk Management - ALPACA OPTIMIZED (wider targets for retail latency)
+TAKE_PROFIT_PCT = OPTIMIZED.get('take_profit', 0.0025)      # 0.25% - realistic for Alpaca
+STOP_LOSS_PCT = OPTIMIZED.get('stop_loss', 0.0015)          # 0.15% stop (1.67:1 R/R)
+TRAILING_PCT = OPTIMIZED.get('trailing_pct', 0.001)         # 0.1% trailing
+TRAILING_ACTIVATION = OPTIMIZED.get('trailing_activation', 0.0015)  # Activate at 0.15%
 
 # RSI Thresholds - OPTIMIZED via ML
 RSI_OVERSOLD = OPTIMIZED.get('rsi_oversold', 25.4)

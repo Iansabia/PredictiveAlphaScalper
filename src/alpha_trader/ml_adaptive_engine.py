@@ -40,6 +40,9 @@ warnings.filterwarnings('ignore')
 
 from loguru import logger
 
+# Config loader for hot-reloadable parameters
+from src.alpha_trader.config_loader import get_strategy_params, start_config_watcher
+
 # ML Libraries
 try:
     import lightgbm as lgb
@@ -56,6 +59,16 @@ try:
 except ImportError:
     SKLEARN_AVAILABLE = False
     logger.warning("Scikit-learn not installed.")
+
+# Microstructure signals (VPIN, Kyle's Lambda)
+try:
+    from src.alpha_trader.microstructure import (
+        MicrostructureEngine, get_microstructure_features
+    )
+    MICROSTRUCTURE_AVAILABLE = True
+except ImportError:
+    MICROSTRUCTURE_AVAILABLE = False
+    logger.warning("Microstructure engine not available.")
 
 
 class MarketRegime(Enum):
@@ -103,6 +116,14 @@ class MarketFeatures:
     bid_ask_imbalance: float = 0.0
     spread_pct: float = 0.0
 
+    # Microstructure Features (Institutional-grade signals)
+    vpin: float = -1.0              # Volume-Synchronized Prob of Informed Trading (-1=not ready)
+    vpin_signal: float = 0.0        # 0=normal, 1=high_informed, 2=extreme
+    flow_direction: float = 0.0    # 1=buy pressure, -1=sell pressure, 0=neutral
+    kyle_lambda: float = 0.0        # Market impact coefficient
+    lambda_size_mult: float = 1.0   # Position size multiplier from lambda
+    is_liquid: float = 1.0          # 1.0 if liquid, 0.0 if not
+
     # Technical Indicators
     sma_distance: float = 0.0  # Price distance from SMA
     ema_distance: float = 0.0
@@ -129,6 +150,9 @@ class MarketFeatures:
             self.rsi_14, self.momentum_10, self.momentum_20,
             self.volume_ratio, self.volume_trend,
             self.ofi, self.ofi_zscore, self.bid_ask_imbalance, self.spread_pct,
+            # Microstructure features (VPIN, Kyle's Lambda)
+            self.vpin, self.vpin_signal, self.flow_direction,
+            self.kyle_lambda, self.lambda_size_mult, self.is_liquid,
             self.sma_distance, self.ema_distance, self.bb_position,
             self.recent_win_rate, self.recent_avg_pnl, self.recent_sharpe, float(self.streak),
             self.time_since_last_trade,
@@ -144,6 +168,9 @@ class MarketFeatures:
             'rsi_14', 'momentum_10', 'momentum_20',
             'volume_ratio', 'volume_trend',
             'ofi', 'ofi_zscore', 'bid_ask_imbalance', 'spread_pct',
+            # Microstructure features (VPIN, Kyle's Lambda)
+            'vpin', 'vpin_signal', 'flow_direction',
+            'kyle_lambda', 'lambda_size_mult', 'is_liquid',
             'sma_distance', 'ema_distance', 'bb_position',
             'recent_win_rate', 'recent_avg_pnl', 'recent_sharpe', 'streak',
             'time_since_last_trade',
@@ -328,6 +355,10 @@ class DTEPredictionEngine:
         # Training data accumulator
         # Format: (features_array, dte_class_used, outcome_pnl_pct)
         self.training_data: Deque[Tuple[np.ndarray, int, float]] = deque(maxlen=5000)
+
+        # Outcome history for DTE performance tracking
+        # Format: (dte_used, pnl_pct)
+        self.outcome_history: Deque[Tuple[int, float]] = deque(maxlen=500)
 
         # Load existing model
         self._load_model()
@@ -735,22 +766,27 @@ class AdaptedParameters:
     recommended_action: str  # 'trade', 'skip', 'reduce_size'
 
 
-# Strategy-specific default parameters
+# Strategy-specific default parameters (FALLBACK ONLY)
+# =============================================
+# PRIMARY CONFIG: config/strategy_params.json (hot-reloadable!)
+# These are only used if the JSON file is missing.
+# Edit config/strategy_params.json to change params on the fly.
+# =============================================
 # HFT: Micro targets, tight stops, fast exits
 # Swing: Larger targets, wider stops, longer holds
 STRATEGY_DEFAULTS = {
     'crypto_hft': {
-        'take_profit': 0.0008,      # 0.08% - 8 basis points (micro target)
-        'stop_loss': 0.0012,        # 0.12% - tight stop
-        'trailing_pct': 0.0004,     # 0.04% - micro trail
-        'trailing_activation': 0.0005,  # 0.05% - activate trail early
-        'z_score_threshold': 1.8,   # Lower threshold for more trades
-        'breakout_z_threshold': 3.0,
-        'min_momentum': -1.0,
-        'max_spread': 0.002,        # 0.2% max spread
-        'max_sma_distance': 0.005,  # 0.5% above SMA allowed for dip entry
-        'timeout_seconds': 90,      # 90 second max hold
-        'scratch_threshold': 0.0002,  # Exit at 0.02% profit after 60s
+        'take_profit': 0.0025,      # 0.25% - realistic for Alpaca latency
+        'stop_loss': 0.0015,        # 0.15% - tight stop (1.67:1 R/R)
+        'trailing_pct': 0.001,      # 0.1% - trail to lock profits
+        'trailing_activation': 0.0015,  # 0.15% - activate trail halfway to TP
+        'z_score_threshold': 1.5,   # Lower threshold for more trades
+        'breakout_z_threshold': 2.5,
+        'min_momentum': -0.5,
+        'max_spread': 0.003,        # 0.3% max spread
+        'max_sma_distance': 0.01,   # 1% above SMA allowed for dip entry
+        'timeout_seconds': 300,     # 5 min max hold for Alpaca
+        'scratch_threshold': 0.0005,  # Exit at 0.05% profit after 2.5 min
     },
     'stock_hft': {
         'take_profit': 0.0010,      # 0.10% - 10 basis points
@@ -760,7 +796,7 @@ STRATEGY_DEFAULTS = {
         'z_score_threshold': 1.8,
         'breakout_z_threshold': 3.0,
         'min_momentum': -1.0,
-        'max_spread': 0.001,        # Tighter spread for stocks
+        'max_spread': 0.002,        # 0.2% spread (was 0.1% - too tight, 78% filter rate)
         'max_sma_distance': 0.003,  # 0.3% above SMA allowed
         'timeout_seconds': 120,     # 2 minute max hold
         'scratch_threshold': 0.0003,
@@ -778,48 +814,49 @@ STRATEGY_DEFAULTS = {
         'timeout_seconds': 90,
         'scratch_threshold': 0.0002,
     },
-    # Swing strategies - larger targets
+    # Swing strategies - MC showed 64-73% mean_reversion exits
+    # Need lower TP to actually hit targets, better trailing to lock profits
     'crypto_swing': {
-        'take_profit': 0.025,       # 2.5%
-        'stop_loss': 0.015,         # 1.5%
-        'trailing_pct': 0.008,
-        'trailing_activation': 0.015,
+        'take_profit': 0.015,       # 1.5% - LOWERED from 2.5% (MC: 73% mean_rev)
+        'stop_loss': 0.012,         # 1.2% - tighter for better R:R
+        'trailing_pct': 0.005,      # 0.5% trail (tighter)
+        'trailing_activation': 0.008,  # 0.8% to activate (earlier)
         'z_score_threshold': 2.2,
         'breakout_z_threshold': 4.0,
         'min_momentum': -1.5,
         'max_spread': 0.005,
         'max_sma_distance': 0.02,   # 2% above SMA allowed for swing
         'timeout_seconds': 3600,    # 1 hour
-        'scratch_threshold': 0.005,
+        'scratch_threshold': 0.003,  # 0.3% scratch (lowered)
     },
     'stock_swing': {
-        'take_profit': 0.020,       # 2%
-        'stop_loss': 0.012,         # 1.2%
-        'trailing_pct': 0.006,
-        'trailing_activation': 0.012,
+        'take_profit': 0.012,       # 1.2% - working well (25% hit rate now)
+        'stop_loss': 0.014,         # 1.4% - WIDENED (was 1%, too tight - 33% SL rate)
+        'trailing_pct': 0.004,      # 0.4% trail (tighter)
+        'trailing_activation': 0.007,  # 0.7% to activate (earlier)
         'z_score_threshold': 2.2,
         'breakout_z_threshold': 4.0,
         'min_momentum': -1.5,
         'max_spread': 0.003,
         'max_sma_distance': 0.015,  # 1.5% above SMA allowed
         'timeout_seconds': 3600,
-        'scratch_threshold': 0.004,
+        'scratch_threshold': 0.003,  # 0.3% scratch
     },
     'options_scalper': {
         # Options scalping: Fast exits to avoid theta decay eating profits
-        # Research shows 0DTE loses 70% of time value in last hour
-        # Key: Take small profits quickly before theta decay hits
-        'take_profit': 0.05,        # 5% - quick profit capture (was 15%)
-        'stop_loss': 0.08,          # 8% - slightly wider than TP for R:R
-        'trailing_pct': 0.025,      # 2.5% trail distance (tight)
-        'trailing_activation': 0.04,  # 4% to activate trail
+        # Monte Carlo showed 98.8% mean_reversion exits - TP was too high!
+        # Key: Lower TP to actually capture profits, not rely on mean reversion
+        'take_profit': 0.025,       # 2.5% - LOWERED from 5% (MC: never hit 5%)
+        'stop_loss': 0.04,          # 4% - tighter stop for better R:R
+        'trailing_pct': 0.015,      # 1.5% trail distance (tighter)
+        'trailing_activation': 0.02,  # 2% to activate trail (lowered)
         'z_score_threshold': 2.0,
         'breakout_z_threshold': 3.5,
         'min_momentum': -1.2,
         'max_spread': 0.02,
         'max_sma_distance': 0.01,   # 1% above SMA allowed
-        'timeout_seconds': 300,     # 5 min max hold (was 20 min) - avoid theta decay
-        'scratch_threshold': 0.02,  # 2% scratch exit after time decay
+        'timeout_seconds': 300,     # 5 min max hold - avoid theta decay
+        'scratch_threshold': 0.01,  # 1% scratch exit (lowered)
         'time_decay_multiplier': 0.5,  # At 50% timeout, lower targets by this factor
     },
 }
@@ -877,13 +914,94 @@ class MLAdaptiveEngine:
         self.current_regime = MarketRegime.UNKNOWN
         self.is_trained = False
 
+        # Microstructure engine for VPIN and Kyle's Lambda
+        self.microstructure_engine: Optional[MicrostructureEngine] = None
+        if MICROSTRUCTURE_AVAILABLE:
+            self.microstructure_engine = MicrostructureEngine()
+            logger.info("Microstructure engine initialized (VPIN, Kyle's Lambda)")
+
         # Load existing models if available
         self._load_models()
 
         logger.info(f"MLAdaptiveEngine initialized for {strategy_name}")
         logger.info(f"  Model path: {model_path}")
         logger.info(f"  LightGBM available: {LIGHTGBM_AVAILABLE}")
+        logger.info(f"  Microstructure available: {MICROSTRUCTURE_AVAILABLE}")
         logger.info(f"  Models loaded: {self.is_trained}")
+
+    # =========================================================================
+    # MICROSTRUCTURE METHODS (VPIN, Kyle's Lambda)
+    # =========================================================================
+
+    def update_microstructure(
+        self,
+        price: float,
+        volume: float,
+        is_buy: bool,
+        bid_volume: float = 0.0,
+        ask_volume: float = 0.0
+    ) -> None:
+        """
+        Update microstructure engine with trade and quote data.
+
+        Call this for every trade/quote to keep VPIN and Lambda current.
+
+        Args:
+            price: Trade price or mid price
+            volume: Trade volume
+            is_buy: True if buyer-initiated trade
+            bid_volume: Volume at bid (for Lambda)
+            ask_volume: Volume at ask (for Lambda)
+        """
+        if self.microstructure_engine is None:
+            return
+
+        # Update VPIN with trade
+        self.microstructure_engine.process_trade(price, volume, is_buy)
+
+        # Update Lambda with quote imbalance
+        if bid_volume > 0 or ask_volume > 0:
+            self.microstructure_engine.process_quote(price, bid_volume, ask_volume)
+
+    def get_microstructure_features(self) -> Dict[str, float]:
+        """Get current microstructure features for ML."""
+        if self.microstructure_engine is None:
+            return {
+                'vpin': -1.0,
+                'vpin_signal': -1.0,
+                'flow_direction': 0.0,
+                'kyle_lambda': 0.0,
+                'lambda_size_mult': 1.0,
+                'is_liquid': 1.0
+            }
+        return self.microstructure_engine.get_features_dict()
+
+    def is_microstructure_safe(self) -> bool:
+        """Check if microstructure signals allow trading."""
+        if self.microstructure_engine is None:
+            return True
+        return self.microstructure_engine.is_safe_to_trade()
+
+    def get_microstructure_size_mult(self) -> float:
+        """Get position size multiplier from microstructure."""
+        if self.microstructure_engine is None:
+            return 1.0
+        return self.microstructure_engine.get_combined_size_multiplier()
+
+    # =========================================================================
+    # HELPER METHODS
+    # =========================================================================
+
+    def _get_base_strategy_key(self) -> str:
+        """
+        Extract base strategy key from strategy name (removes asset suffix).
+        E.g., 'options_scalper_AMD' -> 'options_scalper'
+        """
+        strategy_key = self.strategy_name
+        for base_key in ['options_scalper', 'crypto_hft', 'stock_hft', 'crypto_swing', 'stock_swing', 'quant_hft']:
+            if strategy_key.startswith(base_key):
+                return base_key
+        return strategy_key
 
     # =========================================================================
     # FEATURE ENGINEERING
@@ -999,6 +1117,9 @@ class MLAdaptiveEngine:
             streak = 0
             time_since_last = 3600
 
+        # Get microstructure features (VPIN, Kyle's Lambda)
+        micro_features = self.get_microstructure_features()
+
         return MarketFeatures(
             timestamp=now,
             symbol=symbol,
@@ -1020,6 +1141,13 @@ class MLAdaptiveEngine:
             ofi_zscore=z_score,
             bid_ask_imbalance=(ask - bid) / ((ask + bid) / 2) if (ask + bid) > 0 else 0,
             spread_pct=spread_pct,
+            # Microstructure features (VPIN, Kyle's Lambda)
+            vpin=micro_features.get('vpin', -1.0),
+            vpin_signal=micro_features.get('vpin_signal', 0.0),
+            flow_direction=micro_features.get('flow_direction', 0.0),
+            kyle_lambda=micro_features.get('kyle_lambda', 0.0),
+            lambda_size_mult=micro_features.get('lambda_size_mult', 1.0),
+            is_liquid=micro_features.get('is_liquid', 1.0),
             sma_distance=sma_distance,
             ema_distance=sma_distance * 0.9,  # Approximate
             bb_position=0.5 + (sma_distance * 10),  # Approximate BB position
@@ -1064,16 +1192,12 @@ class MLAdaptiveEngine:
         Predict optimal trading parameters for current market conditions.
         Uses gradient boosting to learn from historical trades.
         Uses strategy-specific defaults (HFT vs Swing).
+        HOT-RELOADABLE: Reads from config/strategy_params.json on every call!
         """
-        # Get strategy-specific defaults
-        # Strategy name may have asset suffix like "options_scalper_AMD" - extract base strategy
-        strategy_key = self.strategy_name
-        # Remove asset suffix if present (e.g., "options_scalper_AMD" -> "options_scalper")
-        for base_key in ['options_scalper', 'crypto_hft', 'stock_hft']:
-            if strategy_key.startswith(base_key):
-                strategy_key = base_key
-                break
-        strat_defaults = STRATEGY_DEFAULTS.get(strategy_key, STRATEGY_DEFAULTS.get('crypto_hft'))
+        # Get strategy-specific defaults from external config (hot-reloadable!)
+        strategy_key = self._get_base_strategy_key()
+        # HOT-RELOAD: This reads from config/strategy_params.json every time!
+        strat_defaults = get_strategy_params(strategy_key)
 
         # Build default parameters from strategy config
         timeout = strat_defaults.get('timeout_seconds', 90)
@@ -1157,11 +1281,13 @@ class MLAdaptiveEngine:
         signal_quality: float,
         is_anomaly: bool
     ) -> AdaptedParameters:
-        """Adapt parameters based on ML predictions, market regime, and strategy type"""
+        """Adapt parameters based on ML predictions, market regime, and strategy type.
+        HOT-RELOADABLE: Reads from config/strategy_params.json!
+        """
 
-        # Get strategy-specific base parameters
-        strategy_key = self.strategy_name
-        strat_defaults = STRATEGY_DEFAULTS.get(strategy_key, STRATEGY_DEFAULTS.get('crypto_hft'))
+        # Get strategy-specific base parameters (hot-reloadable!)
+        strategy_key = self._get_base_strategy_key()
+        strat_defaults = get_strategy_params(strategy_key)
 
         # Base parameters from strategy config
         base_tp = strat_defaults.get('take_profit', 0.0008)
@@ -1460,7 +1586,7 @@ class MLAdaptiveEngine:
         This is crucial for the ML to learn from decisions it made to NOT trade.
         Without this, ML only learns from trades taken, missing valuable data.
         """
-        strat_defaults = STRATEGY_DEFAULTS.get(self.strategy_name, STRATEGY_DEFAULTS.get('crypto_hft'))
+        strat_defaults = get_strategy_params(self._get_base_strategy_key())
 
         self.record_rejected_signal(
             symbol=features.symbol if hasattr(features, 'symbol') else 'UNKNOWN',
@@ -1497,14 +1623,19 @@ class MLAdaptiveEngine:
             outcome = 1.0 if trade.pnl > 0 else 0.0
             self.feature_history.append((trade.features_at_entry.to_array(), outcome))
 
-        # Check if retraining is needed (run in background to avoid blocking)
-        if self.trades_since_retrain >= self.retrain_interval:
-            if len(self.feature_history) >= self.min_samples:
-                # Run retraining in background thread to not block trading
-                if not getattr(self, '_is_retraining', False):
-                    self._is_retraining = True
+        # CONTINUOUS LEARNING: Update model after every trade
+        # If model exists, do quick incremental update (add a few trees)
+        # If no model yet, wait for min_samples then do full train
+        if len(self.feature_history) >= self.min_samples:
+            if not getattr(self, '_is_retraining', False):
+                self._is_retraining = True
+                if self.outcome_model is not None:
+                    # Incremental update - add trees to existing model
+                    thread = threading.Thread(target=self._incremental_update_background, daemon=True)
+                else:
+                    # First time training - full train
                     thread = threading.Thread(target=self._retrain_models_background, daemon=True)
-                    thread.start()
+                thread.start()
 
     def record_rejected_signal(
         self,
@@ -1627,6 +1758,89 @@ class MLAdaptiveEngine:
             self._retrain_models()
         finally:
             self._is_retraining = False
+
+    def _incremental_update_background(self):
+        """Background wrapper for incremental updates"""
+        try:
+            self._incremental_update()
+        finally:
+            self._is_retraining = False
+
+    def _incremental_update(self):
+        """
+        CONTINUOUS LEARNING: Add a few trees to existing model using recent trades.
+
+        This is much faster than full retraining and keeps the model adapting
+        to current market conditions in real-time.
+
+        Uses init_model parameter to continue training from existing model.
+        Only trains on recent trades (sliding window) to adapt quickly.
+        """
+        if not LIGHTGBM_AVAILABLE or self.outcome_model is None:
+            return
+
+        # Use only recent trades for incremental update (last 50 or all if less)
+        window_size = min(50, len(self.feature_history))
+        recent_features = list(self.feature_history)[-window_size:]
+
+        if len(recent_features) < 10:
+            return  # Need at least 10 samples for meaningful update
+
+        logger.info(f"⚡ Incremental update: adding trees using {len(recent_features)} recent samples...")
+
+        try:
+            # Prepare recent training data
+            X = np.array([f[0] for f in recent_features])
+            y = np.array([f[1] for f in recent_features])
+
+            # Use existing scaler or create new one
+            if self.scaler is None:
+                self.scaler = StandardScaler()
+                X_scaled = self.scaler.fit_transform(X)
+            else:
+                X_scaled = self.scaler.transform(X)
+
+            # Create dataset
+            train_data = lgb.Dataset(X_scaled, label=y, free_raw_data=False)
+
+            # Incremental training params - smaller learning rate for fine-tuning
+            params = {
+                'objective': 'binary',
+                'metric': 'auc',
+                'boosting_type': 'gbdt',
+                'num_leaves': 31,
+                'learning_rate': 0.02,  # Lower LR for incremental updates
+                'feature_fraction': 0.9,
+                'bagging_fraction': 0.8,
+                'bagging_freq': 5,
+                'verbose': -1,
+                'seed': 42
+            }
+
+            # Add 5-10 trees to existing model (not 100 from scratch)
+            self.outcome_model = lgb.train(
+                params,
+                train_data,
+                num_boost_round=5,  # Just a few trees per update
+                init_model=self.outcome_model,  # Continue from existing model!
+                keep_training_booster=True
+            )
+
+            self.trades_since_retrain = 0
+            self._save_models()
+
+            # Count total trees
+            num_trees = self.outcome_model.num_trees()
+            logger.info(f"⚡ Incremental update complete! Model now has {num_trees} trees")
+
+            # Periodic full recalibration every 200 trades to prevent drift
+            total_trades = len(self.feature_history)
+            if total_trades > 0 and total_trades % 200 == 0:
+                logger.info("🔄 Triggering periodic full recalibration...")
+                self._retrain_models()
+
+        except Exception as e:
+            logger.error(f"Incremental update failed: {e}")
 
     def _retrain_models(self):
         """Retrain ML models with accumulated data"""

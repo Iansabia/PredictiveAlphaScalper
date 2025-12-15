@@ -1,0 +1,9 @@
+{
+  "epochs_trained": 34,
+  "best_val_accuracy": 60.4520587388425,
+  "best_val_loss": 0.4701439155897963,
+  "n_samples": 69460,
+  "feature_size": 12,
+  "sequence_length": 20,
+  "timestamp": "2025-12-15T11:16:12.514962"
+}

@@ -78,6 +78,7 @@ from src.alpha_trader.ml_adaptive_engine import (
 )
 from src.alpha_trader.vix_tracker import VIXTracker
 from src.alpha_trader.neural_alpha_engine import create_neural_alpha_engine, NeuralSignal
+from src.alpha_trader.options_neural_engine import create_options_neural_engine, OptionsSignal, VolatilityRegime
 from src.alpha_trader.news_client import AlpacaNewsClient
 from src.config.universe import OPTIONS
 
@@ -295,8 +296,18 @@ class AsyncOptionsScalper:
             device="cpu"
         )
 
+        # OPTIONS NEURAL ENGINE (NEW) - Volatility-focused ML for options trading
+        # Uses: IV Rank/Percentile, Volatility Surface, Term Structure, Options Flow
+        # This replaces the equity-focused neural_alpha_engine for trade decisions
+        self.options_neural_engine = create_options_neural_engine(
+            lookback_days=252  # 1 year of IV history
+        )
+
         # OFI feature buffer for Neural Alpha Engine
         self.ofi_feature_buffer: Dict[str, Deque[np.ndarray]] = {s: deque(maxlen=100) for s in SYMBOLS}
+
+        # IV history for options neural engine
+        self.iv_history: Dict[str, Deque[float]] = {s: deque(maxlen=100) for s in SYMBOLS}
 
         # News client for sentiment analysis (600s cache for stocks)
         self.news_client = AlpacaNewsClient(cache_ttl_seconds=600)
@@ -367,96 +378,88 @@ class AsyncOptionsScalper:
             signal = self._check_momentum_signal(symbol, momentum, volume_ratio, mid_price)
             if signal:
                 logger.info(f"MOMENTUM SIGNAL: {symbol} {signal.direction.name} | mom={momentum:.4f} vol_ratio={volume_ratio:.2f}")
-                # ======== UNIFIED ML DECISION ========
-                # ML FEATURE CALCULATION - Build feature vector for ML models
-                features = self.ml_engine.calculate_features(
+
+                # ======== OPTIONS NEURAL ENGINE INTEGRATION (NEW) ========
+                # Uses IV Rank/Percentile, Volatility Surface, Term Structure for options-specific decisions
+                # This is more appropriate than the equity-focused neural_alpha_engine
+
+                # Get VIX state for IV context
+                vix_state = self.vix_tracker.get_state()
+
+                # Estimate IV from VIX (approximation - real IV would come from option chain)
+                # VIX is annualized vol, we use it as a proxy for stock options IV
+                estimated_iv = vix_state.level / 100.0  # VIX 20 -> 0.20 IV
+
+                # Update IV history for the options neural engine
+                self.options_neural_engine.update_iv_history(symbol, estimated_iv)
+
+                # Generate options-specific signal
+                # Use target delta and DTE from configuration
+                options_signal = self.options_neural_engine.generate_signal(
                     symbol=symbol,
-                    current_price=mid_price,
-                    ofi=0.0,  # Options scalper uses momentum, not OFI
-                    z_score=momentum * 10,  # Use momentum as z-score proxy
-                    bid=quote.bid_price,
-                    ask=quote.ask_price,
-                    volume=float(sum(list(self.volume_history[symbol])[-10:])) if self.volume_history[symbol] else 0.0
+                    underlying_price=mid_price,
+                    strike=mid_price * (1.02 if signal.direction == SignalDirection.CALL else 0.98),  # ~2% OTM
+                    dte=7,  # Default 7 DTE
+                    iv=estimated_iv,
+                    delta=TARGET_DELTA if signal.direction == SignalDirection.CALL else -TARGET_DELTA,
+                    gamma=0.02,  # Typical gamma
+                    theta=-0.01,  # Typical theta decay
+                    vega=0.10,   # Typical vega
+                    atm_iv=estimated_iv,
+                    put_25d_iv=estimated_iv * 1.05,  # Typical put skew
+                    call_25d_iv=estimated_iv * 0.98,
+                    front_iv=estimated_iv,
+                    back_iv=estimated_iv * 0.95,  # Typical contango
+                    call_volume=float(sum(list(self.volume_history[symbol])[-10:])) if self.volume_history[symbol] else 1000,
+                    put_volume=float(sum(list(self.volume_history[symbol])[-10:])) if self.volume_history[symbol] else 1000,
+                    avg_volume=1000,
+                    underlying_return=momentum
                 )
 
-                # UNIFIED ML DECISION - options mode (only ML quality filter, not HFT filters)
-                should_trade, filter_reason, ml_params = self.ml_engine.should_trade(
-                    features=features,
-                    mid_price=mid_price,
-                    apply_hft_filters=False  # Options mode - only ML quality filter
+                # Log options neural signal details
+                logger.info(
+                    f"OPTIONS NEURAL: {symbol} | "
+                    f"action={options_signal.recommended_action} "
+                    f"conf={options_signal.confidence:.2%} "
+                    f"regime={options_signal.vol_regime.value} "
+                    f"strategy={options_signal.strategy_type}"
                 )
 
-                # Store entry features for later trade recording
-                self.entry_features[symbol] = features
-                self.position_ml_params[symbol] = ml_params
+                # Determine if trade should proceed
+                options_approved = True
 
-                # Update dashboard with ML adaptation in real-time
-                # Use STRATEGY_DEFAULTS as base (single source of truth)
-                # Pass filter_reason so stats track the UNIFIED decision
-                defaults = STRATEGY_DEFAULTS.get('options_scalper', {})
-                self.dashboard.update_ml_adaptation(
-                    symbol,
-                    adapted_params=ml_params,
-                    base_tp=defaults.get('take_profit', 0.05),
-                    base_sl=defaults.get('stop_loss', 0.08),
-                    final_decision=filter_reason  # 'passed', 'ml_skip', etc.
-                )
+                # Skip if options neural engine says skip
+                if options_signal.recommended_action == 'skip':
+                    logger.info(
+                        f"OPTIONS NEURAL SKIP: {symbol} | "
+                        f"conf={options_signal.confidence:.2%} "
+                        f"agreement={options_signal.model_agreement:.2%}"
+                    )
+                    options_approved = False
 
-                # CHECK UNIFIED ML DECISION
-                if not should_trade:
-                    logger.info(f"ML FILTER: {symbol} | reason={filter_reason}")
-                    return
-                else:
-                    logger.info(f"ML PASS: {symbol} | action={ml_params.recommended_action} quality={ml_params.signal_quality_score:.2f}")
+                # HIGH IV regime special handling - prefer vol selling
+                elif options_signal.vol_regime in [VolatilityRegime.HIGH, VolatilityRegime.EXTREME]:
+                    if options_signal.strategy_type == 'vol_sell':
+                        logger.info(f"HIGH IV OPPORTUNITY: {symbol} | IV Rank={options_signal.feature_importance.get('iv_rank', 0)*100:.0f}")
+                        options_approved = True
+                    else:
+                        logger.info(f"HIGH IV CAUTION: {symbol} | Buying vol in high IV regime, proceeding with care")
+                        # Still allow, but could tighten stops
 
-                # ======== NEURAL ALPHA ENGINE INTEGRATION ========
-                # Build OFI features from momentum data
-                ofi_features = np.array([[momentum * 100, volume_ratio, 0.0, 0.0, 0.0]])
-                self.ofi_feature_buffer[symbol].append(ofi_features.flatten())
-
-                # Get neural prediction if we have enough data
-                neural_approved = True
-                buffer_len = len(self.ofi_feature_buffer[symbol])
-                if buffer_len < 10:
-                    logger.info(f"{symbol}: Neural warmup ({buffer_len}/10 samples) - auto-approving signal")
-                if buffer_len >= 10:
-                    ofi_history = np.array(list(self.ofi_feature_buffer[symbol]))
-
-                    # Fetch news headlines for FinBERT sentiment analysis
-                    # For options on underlying stocks, news can significantly impact volatility
-                    headlines = self.news_client.get_headlines([symbol], limit=5, hours_back=24)
-
-                    neural_signal = self.neural_engine.predict(
-                        symbol=symbol,
-                        ofi_features=ofi_history,
-                        sentiment_headlines=headlines,  # Pass headlines for FinBERT
-                        current_price=mid_price
+                # Log strong confirmations
+                elif options_signal.confidence > 0.6:
+                    logger.info(
+                        f"OPTIONS NEURAL CONFIRM: {symbol} | "
+                        f"conf={options_signal.confidence:.2%} "
+                        f"preferred_delta={options_signal.preferred_delta} "
+                        f"preferred_dte={options_signal.preferred_dte}"
                     )
 
-                    # Update dashboard with neural signal for visualization
-                    if neural_signal:
-                        self.dashboard.update_neural_signal(
-                            symbol,
-                            neural_signal=neural_signal,
-                            lob_imbalance=(quote.bid_price - quote.ask_price) / (quote.bid_price + quote.ask_price + 0.001) if quote.bid_price and quote.ask_price else 0,
-                            drift_detected=neural_signal.drift_severity.value in ['moderate', 'severe'] if hasattr(neural_signal.drift_severity, 'value') else False,
-                            drift_severity=0.7 if hasattr(neural_signal.drift_severity, 'value') and neural_signal.drift_severity.value == 'severe' else 0.3
-                        )
-
-                    # Neural Alpha can veto trade if drift detected or low confidence
-                    if neural_signal.recommended_action == 'skip':
-                        logger.info(f"NEURAL VETO: {symbol} | conf={neural_signal.confidence:.2f} drift={neural_signal.drift_severity.value}")
-                        neural_approved = False
-
-                    # Log strong neural signals
-                    elif neural_signal.confidence > 0.6:
-                        logger.info(f"{symbol}: Neural Alpha confirms (conf={neural_signal.confidence:.2f}, agree={neural_signal.model_agreement:.2%})")
-
-                if neural_approved:
+                if options_approved:
                     logger.info(f"SIGNAL APPROVED: {signal.underlying} - executing trade...")
                     await self._execute_signal(signal)
                 else:
-                    logger.info(f"SIGNAL REJECTED: {signal.underlying} - neural veto (ML passed but Neural blocked)")
+                    logger.info(f"SIGNAL REJECTED: {signal.underlying} - options neural skip (ML passed but Options Neural blocked)")
 
     async def handle_trade(self, trade):
         """Process underlying trade updates."""

@@ -1,6 +1,6 @@
 {
   "strategy_type": "crypto_hft",
-  "saved_at": "2025-12-12T13:53:21.550762",
+  "saved_at": "2025-12-14T19:57:49.092072",
   "min_hold_seconds": 30,
   "min_trade_interval_seconds": 30,
   "update_reason": "initial",
