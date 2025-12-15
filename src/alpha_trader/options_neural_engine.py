@@ -1034,11 +1034,15 @@ class OptionsNeuralEngine:
         )
 
         # Final action decision
-        if ensemble_confidence < 0.4:
+        # Lower threshold in elevated+ IV regimes (backtest showed 57% win rate)
+        direction_threshold = 0.15 if vol_regime in [VolatilityRegime.ELEVATED, VolatilityRegime.HIGH, VolatilityRegime.EXTREME] else 0.3
+        confidence_threshold = 0.35 if vol_regime in [VolatilityRegime.ELEVATED, VolatilityRegime.HIGH, VolatilityRegime.EXTREME] else 0.4
+
+        if ensemble_confidence < confidence_threshold:
             action = 'skip'
-        elif model_agreement < 0.3:
+        elif model_agreement < 0.25:  # Slightly lower agreement threshold
             action = 'skip'
-        elif abs(ensemble_direction) > 0.3:
+        elif abs(ensemble_direction) > direction_threshold:
             action = 'enter_short' if ensemble_direction < 0 else 'enter_long'
         else:
             action = 'hold'
